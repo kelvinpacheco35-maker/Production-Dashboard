@@ -176,7 +176,11 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
     }
     if (role !== 'admin') throw new Stop(403, 'Sign in as admin to make changes.');
     if (action === 'save' && Object.hasOwn(saves, body.kind)) return { row: await saves[body.kind](body.row || {}) };
-    if (action === 'sync') { const r = await sync(); return { ...r, status: status(await store.state()) }; }
+    if (action === 'sync') {
+      // Always 502 here: a 401 from the reconciliation app must not sign the admin out of the dashboard.
+      let r; try { r = await sync(); } catch (e) { throw new Stop(502, e.message); }
+      return { ...r, status: status(await store.state()) };
+    }
     throw new Stop(400, 'Unknown request.');
   }
 

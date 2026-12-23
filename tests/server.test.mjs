@@ -64,3 +64,6 @@ test('a wrong PIN pauses the sync so the account is not locked, and old data sta
 test('if the timer is late the first visitor refreshes the data', async () => {
   const w = world(), d = await w.call({ action: 'data', ...range }, await view(w)); assert.equal(d.body.sheets.length, 2); assert.equal(d.body.status.error, null);
 });
+test('a failed refresh does not sign the admin out', async () => {
+  const w = world(undefined, { ...ENV, SOURCE_PIN: '000000' }); assert.equal((await w.call({ action: 'sync' }, await admin(w))).status, 502);
+});
