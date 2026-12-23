@@ -1,0 +1,282 @@
+// All dashboard maths. No DOM and no network, so the same file runs in the browser and in the tests.
+// Times are "wall minutes": minutes on the plant's own clock, counted from 1970-01-01 00:00 local.
+export const TZ = 'America/Chicago';
+export const PRESSES = [
+  { press: 1, vessel: 425 }, { press: 2, vessel: 350 },
+  { press: 3, vessel: 350 }, { press: 4, vessel: 425 },
+];
+export const SHIFTS = {
+  1: { name: '1st shift', start: 6 * 60, end: 14.5 * 60, label: '6:00 AM – 2:30 PM' },
+  2: { name: '2nd shift', start: 14 * 60, end: 22.5 * 60, label: '2:00 PM – 10:30 PM' },
+  3: { name: '3rd shift', start: 22 * 60, end: 30.5 * 60, label: '10:00 PM – 6:30 AM' },
+};
+const DAY = 1440;
+const GRACE = 90; // minutes an operator may start early or stay late before the clock decides the shift
+
+const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+export function wall(ts) {
+  if (!ts) return null;
+  const d = new Date(typeof ts === 'string' ? ts.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00') : ts);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = Object.fromEntries(fmt.formatToParts(d).map(x => [x.type, +x.value]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 60000;
+}
+export const dateToWall = iso => Date.parse(iso + 'T00:00:00Z') / 60000;
+export const wallToDate = w => new Date(Math.floor(w / DAY) * DAY * 60000).toISOString().slice(0, 10);
+export const addDays = (iso, n) => wallToDate(dateToWall(iso) + n * DAY);
+export function clock(w) {
+  const m = ((Math.round(w) % DAY) + DAY) % DAY, h = Math.floor(m / 60);
+  return `${h % 12 || 12}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+export const itemKey = s => String(s ?? '').toUpperCase().replace(/\s+/g, '');
+export const personKey = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+const num = x => (x === null || x === undefined || x === '' || Number.isNaN(+x) ? null : +x);
+const pos = x => { const n = num(x); return n !== null && n > 0 ? n : null; };
+
+// ---------- 1. When was each pallet completed? ----------
+// Sheets store a clock time without a date, and AM/PM is sometimes mistyped (11:43 PM for 11:43 AM).
+// The sheet's own created/submitted stamps say when it was really open, so we pick the reading that fits.
+export function resolveTimes(sheet) {
+  const open = wall(sheet.created_at);
+  let close = wall(sheet.submitted_at) ?? wall(sheet.updated_at) ?? open;
+  close = Math.max(open, Math.min(close, open + 14 * 60));
+  const lo = open - 4 * 60, hi = close + 20, base = Math.floor(open / DAY) * DAY;
+  const away = t => (t < lo ? lo - t : t > hi ? t - hi : 0);
+  return (sheet.finished || []).map(f => {
+    if (!f.completion_time) return { t: null, flag: 'missing' };
+    const [h, m] = f.completion_time.split(':').map(Number), typed = h * 60 + m;
+    const pick = v => [-1, 0, 1].map(d => base + d * DAY + v)
+      .sort((a, b) => away(a) - away(b) || Math.abs(a - open) - Math.abs(b - open))[0];
+    const a = pick(typed);
+    if (!away(a)) return { t: a, flag: null };
+    const b = pick((typed + 720) % DAY);
+    if (!away(b)) return { t: b, flag: 'ampm', typed: base + typed };
+    if (a < lo && open - a <= 9 * 60) return { t: a, flag: null }; // paper caught up later in the same shift
+    return { t: a, flag: 'doubt' };
+  });
+}
+
+// ---------- 2. Which shift does a sheet belong to? ----------
+export const shiftStart = (date, s) => dateToWall(date) + SHIFTS[s].start;
+export const shiftEnd = (date, s) => dateToWall(date) + SHIFTS[s].end;
+function nearest(t, s) {
+  const day = wallToDate(t);
+  return [-1, 0, 1].map(n => {
+    const date = addDays(day, n), a = shiftStart(date, s), b = shiftEnd(date, s);
+    return { date, shift: s, gap: t < a ? a - t : t > b ? t - b : 0 };
+  }).sort((x, y) => x.gap - y.gap)[0];
+}
+export function clockShift(t) {
+  // Splits each 30-minute overlap down the middle. Only used when the operator has no assigned shift.
+  const m = ((t % DAY) + DAY) % DAY, day = wallToDate(t);
+  if (m >= 375 && m < 855) return { date: day, shift: 1 };
+  if (m >= 855 && m < 1335) return { date: day, shift: 2 };
+  return { date: m < 375 ? addDays(day, -1) : day, shift: 3 };
+}
+const median = a => { const s = [...a].sort((x, y) => x - y), i = s.length >> 1; return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2; };
+
+export function findPerson(name, employees) {
+  let e = employees.get(personKey(name)), hops = 0;
+  while (e?.same_as && hops++ < 5) e = employees.get(personKey(e.same_as)) || e;
+  return e || null;
+}
+export function placeSheet(sheet, times, employees, override) {
+  const known = times.map(x => x.t).filter(x => x !== null);
+  const mid = known.length ? median(known) : wall(sheet.created_at);
+  const person = findPerson(sheet.employee, employees), assigned = +person?.shift || null;
+  if (override?.shift) { const n = nearest(mid, +override.shift); return { date: n.date, shift: n.shift, how: 'override', person }; }
+  if (!assigned) return { ...clockShift(mid), how: 'unassigned', person };
+  const n = nearest(mid, assigned);
+  if (n.gap > GRACE) return { ...clockShift(mid), how: 'outside', person };
+  return { date: n.date, shift: n.shift, how: 'assigned', person };
+}
+
+// ---------- 3. Product targets ----------
+export function findProduct(code, products) {
+  let p = products.get(itemKey(code)), hops = 0;
+  while (p?.same_as && hops++ < 5) p = products.get(itemKey(p.same_as)) || p;
+  return p || null;
+}
+export function targetsFor(product, press) {
+  const v = PRESSES[press - 1]?.vessel;
+  if (!product || !v) return { cph: null, fill: null, labor: null };
+  return {
+    cph: (press === 4 ? pos(product.cph_press4) : null) ?? pos(product[`cph_${v}`]),
+    fill: pos(product[`fill_${v}`]), labor: pos(product[`labor_${v}`]),
+  };
+}
+
+// ---------- 4. Flatten every sheet into pallets ----------
+export function buildPallets(sheets, products, employees, overrides = new Map()) {
+  const pallets = [], info = [];
+  for (const s of sheets) {
+    const o = overrides.get(s.id);
+    const times = resolveTimes(s), place = placeSheet(s, times, employees, o);
+    const excluded = !!o?.excluded || s.void_state === 'Voided';
+    const rec = { sheet: s, ...place, excluded, flags: new Set(), pallets: 0, qty: 0, lbs: 0, lbsMissing: false, waiting: 0 };
+    if (place.how === 'unassigned') rec.flags.add('unassigned');
+    if (place.how === 'outside') rec.flags.add('outside');
+    if (!pos(s.headcount)) rec.flags.add('headcount');
+    if (!s.press) rec.flags.add('press');
+    const lastKnown = Math.max(...times.map(x => x.t ?? -Infinity));
+    (s.incoming || []).forEach((inc, i) => {
+      const q = num(inc.cases_received);
+      let { t, flag } = times[i] || { t: null, flag: 'missing' };
+      if (t === null && s.status === 'Completed') t = Number.isFinite(lastKnown) ? lastKnown : wall(s.submitted_at) ?? wall(s.updated_at);
+      if (t === null || q === null) { rec.waiting++; return; } // still on the press
+      if (flag) rec.flags.add(flag);
+      const product = findProduct(inc.item_code, products), tg = targetsFor(product, s.press);
+      const per = s.measurement_mode === 'Pounds' ? 1 : pos(product?.lbs_per_case);
+      const lbs = per === null ? null : q * per;
+      if (lbs === null) { rec.flags.add('lbs'); rec.lbsMissing = true; }
+      if (!tg.cph || !tg.fill) rec.flags.add('targets');
+      rec.pallets++; rec.qty += q; rec.lbs += lbs ?? 0;
+      if (!excluded && s.press) pallets.push({
+        sheet: s, person: place.person, press: s.press, date: place.date, shift: place.shift, t, flag, qty: q, mode: s.measurement_mode,
+        item: inc.item_code, pallet: inc.pallet_id, product, lbs, ...tg, heads: pos(s.headcount),
+      });
+    });
+    rec.first = Math.min(...times.map(x => x.t ?? Infinity)); rec.last = lastKnown;
+    info.push(rec);
+  }
+  return { pallets, info };
+}
+
+// ---------- 5. One press, one shift ----------
+// Hours counted: first sheet opened to last completed pallet. Breaks and lunch are not deducted.
+export function pressShift({ pallets, info }, press, date, shift, now = Infinity) {
+  const A = shiftStart(date, shift), B = shiftEnd(date, shift);
+  const list = pallets.filter(p => p.press === press && p.date === date && p.shift === shift).sort((a, b) => a.t - b.t);
+  const mine = info.filter(r => r.sheet.press === press && r.date === date && r.shift === shift && !r.excluded);
+  const out = {
+    press, vessel: PRESSES[press - 1].vessel, date, shift, pallets: list.length, cases: 0, pounds: 0, lbsMissing: 0,
+    start: null, end: null, hours: 0, lbsPerHour: null, cyclesPerHour: null, efficiency: null, laborPct: null,
+    targetLbsPerHour: null, targetCyclesPerHour: null, targetPounds: null, laborEstimated: false, coverage: null,
+    flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B,
+  };
+  const open = mine.filter(r => r.sheet.status === 'Draft').sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
+  const newest = open || [...mine].sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
+  if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: newest.sheet.incoming?.at(-1)?.item_code, open: newest === open, person: newest.person };
+  if (!list.length) return out;
+
+  const first = list[0], run = Math.min(...mine.map(r => wall(r.sheet.created_at)));
+  let start = run;
+  if (run >= first.t) { // the sheet was opened after its first pallet came out
+    const est = first.lbs && first.cph && first.fill ? (first.lbs / (first.cph * first.fill)) * 60
+      : list.length > 1 ? median(list.slice(1).map((p, i) => p.t - list[i].t)) : 0;
+    start = first.t - est;
+  }
+  if (first.t > A) start = Math.max(start, A);
+  out.start = start; out.end = list.at(-1).t; out.hours = (out.end - start) / 60;
+
+  let prev = start, tgtH = 0, covH = 0, covLb = 0, cycles = 0, tgtLab = 0, actLab = 0;
+  for (const p of list) {
+    const h = Math.max(0, p.t - prev) / 60; prev = Math.max(prev, p.t);
+    if (p.mode !== 'Pounds') out.cases += p.qty;
+    if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, 'lbs per case'); } else out.pounds += p.lbs;
+    const b = out.buckets.find(x => p.t < x.b) || out.buckets.at(-1);
+    b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.qty += p.qty;
+    if (p.lbs !== null && p.cph && p.fill) {
+      const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
+      tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
+      b.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
+      if (p.labor && heads) {
+        tgtLab += th * p.labor; actLab += h * heads; b.tgtLab += th * p.labor; b.heads.push(heads);
+        if (!p.heads) { out.laborEstimated = true; b.laborEstimated = true; }
+      } else if (!p.labor) need(out, p, 'labor target');
+    } else if (p.lbs !== null || !p.cph || !p.fill) {
+      if (!p.cph) need(out, p, `cycles/hr (${out.vessel}L)`);
+      if (!p.fill) need(out, p, `lbs/cycle (${out.vessel}L)`);
+    }
+    if (p.flag) out.flags.add(p.flag);
+  }
+  if (out.hours > 0 && !(out.lbsMissing && !out.pounds)) out.lbsPerHour = out.pounds / out.hours;
+  out.coverage = out.pallets ? list.filter(p => p.lbs !== null && p.cph && p.fill).length / list.length : null;
+  if (tgtH > 0) {
+    out.targetLbsPerHour = covLb / tgtH; out.targetCyclesPerHour = cycles / tgtH;
+    if (covH > 0) { out.efficiency = tgtH / covH; out.cyclesPerHour = cycles / covH; }
+    if (out.coverage === 1) out.targetPounds = out.targetLbsPerHour * out.hours;
+  }
+  if (actLab > 0) out.laborPct = tgtLab / actLab;
+  for (const b of out.buckets) {
+    const h = (b.b - b.a) / 60;
+    b.now = now >= b.a && now < b.b; b.future = now < b.a;
+    b.lbsPerHour = b.pallets && !(b.missing && !b.lbs) ? b.lbs / h : null;
+    if (b.tgtH > 0 && !b.missing) {
+      b.target = b.covLb / b.tgtH; b.efficiency = b.tgtH / h; b.cyclesPerHour = b.cycles / h;
+      if (b.heads.length) b.laborPct = b.tgtLab / (h * (b.heads.reduce((x, y) => x + y, 0) / b.heads.length));
+    }
+  }
+  for (const r of mine) for (const f of r.flags) out.flags.add(f);
+  return out;
+}
+const pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
+function need(out, p, what) {
+  const k = p.product?.item_code || itemKey(p.item) || '(blank)'; // a matched typo points to its main product
+  if (!out.needs.has(k)) out.needs.set(k, new Set());
+  out.needs.get(k).add(what);
+}
+export function makeBuckets(A, B) {
+  const list = [];
+  for (let a = A; a < B; a += 60) {
+    const b = Math.min(a + 60, B);
+    list.push({ a, b, pallets: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+  }
+  return list;
+}
+
+// Shift on now. In the 30-minute overlaps the finishing shift stays up until it ends.
+export function currentShift(nowWall) {
+  const m = ((nowWall % DAY) + DAY) % DAY, day = wallToDate(nowWall);
+  if (m >= 390 && m < 870) return { date: day, shift: 1 };
+  if (m >= 870 && m < 1350) return { date: day, shift: 2 };
+  return { date: m < 390 ? addDays(day, -1) : day, shift: 3 };
+}
+
+// ---------- 6. What the master tables still need ----------
+export function productUsage(sheets) {
+  const m = new Map();
+  for (const s of sheets) for (const i of s.incoming || []) {
+    const k = itemKey(i.item_code); if (!k) continue;
+    const u = m.get(k) || { code: k, pallets: 0, customers: new Map(), presses: new Set(), modes: new Set(), upc: new Set(), last: 0 };
+    u.pallets++; u.presses.add(s.press); u.modes.add(s.measurement_mode); if (s.units_per_case) u.upc.add(s.units_per_case);
+    const c = String(s.customer || '').trim(); u.customers.set(c, (u.customers.get(c) || 0) + 1);
+    u.last = Math.max(u.last, wall(s.created_at)); m.set(k, u);
+  }
+  return m;
+}
+// Typo codes hand their usage to the main product, so its row asks for everything it needs.
+export function rollUp(use, products) {
+  const m = new Map([...use].map(([k, u]) => [k, { ...u, presses: new Set(u.presses), modes: new Set(u.modes) }]));
+  for (const [k, u] of use) {
+    const main = products.get(k)?.same_as && findProduct(k, products)?.item_code; if (!main || main === k) continue;
+    const t = m.get(main) || { code: main, pallets: 0, customers: new Map(u.customers), presses: new Set(), modes: new Set(), upc: new Set(), last: 0 };
+    u.presses.forEach(x => t.presses.add(x)); u.modes.forEach(x => t.modes.add(x)); m.set(main, t);
+  }
+  return m;
+}
+export function productMissing(p, use) {
+  const miss = [], v = new Set([...(use?.presses || [])].filter(Boolean).map(n => PRESSES[n - 1].vessel));
+  if (p?.same_as) return miss;
+  if (use?.modes.has('Cases') && !pos(p?.lbs_per_case)) miss.push('lbs per case');
+  for (const x of [425, 350]) if (v.has(x)) {
+    const only4 = x === 425 && ![...use.presses].includes(1);
+    if (!pos(p?.[`cph_${x}`]) && !(only4 && pos(p?.cph_press4))) miss.push(`cycles/hr ${x}L`);
+    if (!pos(p?.[`fill_${x}`])) miss.push(`lbs/cycle ${x}L`);
+    if (!pos(p?.[`labor_${x}`])) miss.push(`labor ${x}L`);
+  }
+  return miss;
+}
+export function suggestShift(sheets) {
+  const m = new Map();
+  for (const s of sheets) {
+    const k = personKey(s.employee); if (!k) continue;
+    const u = m.get(k) || { name: String(s.employee).trim(), sheets: 0, 1: 0, 2: 0, 3: 0, presses: new Set(), last: 0 };
+    const known = resolveTimes(s).map(x => x.t).filter(x => x !== null);
+    u[clockShift(known.length ? median(known) : wall(s.created_at)).shift]++;
+    u.sheets++; if (s.press) u.presses.add(s.press); u.last = Math.max(u.last, wall(s.created_at)); m.set(k, u);
+  }
+  for (const u of m.values()) u.suggested = [1, 2, 3].sort((a, b) => u[b] - u[a])[0];
+  return m;
+}
+export const toMap = (rows, key) => new Map(rows.map(r => [key(r), r]));

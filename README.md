@@ -1,0 +1,27 @@
+# Arlington production dashboard
+
+Live view of the four presses, built from the incoming pallets on the Product Reconciliation sheets. It is separate from that app and only reads from it.
+
+- `docs/` is the website (GitHub Pages serves this folder). `docs/metrics.js` holds every calculation.
+- `supabase/` is the dashboard's own server and database: the 15-minute refresh, the passcodes and the master data.
+- `tests/` runs with `npm test`. All names and numbers in the tests are invented.
+
+This repository is public so the site can be hosted. Never commit passwords, customer data or employee names.
+
+## How the numbers work
+- **Pounds**: incoming cases × lbs per case. Sheets kept in pounds are used as they are.
+- **Shifts**: 1st 6:00 AM–2:30 PM, 2nd 2:00–10:30 PM, 3rd 10:00 PM–6:30 AM. The operator's assigned shift decides, including in the overlaps. If the sheet is more than 90 minutes outside that shift, the clock decides and the sheet is marked.
+- **Hours**: first sheet opened to last completed pallet. Breaks and lunch are not deducted.
+- **Efficiency**: target press hours ÷ hours run, where target press hours = pounds ÷ (lbs per cycle × cycles per hour), summed over products.
+- **Lbs/labor hr %**: target labor hours ÷ actual labor hours. A blank headcount uses the product's labor target and is marked as estimated.
+- **Cycles per hour** is an estimate (pounds ÷ lbs per cycle). The sheets do not record cycles.
+- **Completion times** with AM and PM swapped are corrected from the time the sheet was open, and marked in Data check.
+
+## Setting it up
+1. In the reconciliation app, Manage Users: add an Arlington operator for the dashboard to read with.
+2. Create a Supabase project, run `supabase/migrations/001_tables.sql`, fill in `source_url`, `source_key` and `source_username` in the `sync_state` table, and deploy `supabase/functions/dashboard-api` with JWT verification off (the function checks its own passcodes).
+3. Add the function secrets `RECON_PIN`, `VIEW_PASSCODE` (6 or more characters) and `ADMIN_PASSWORD` (10 or more).
+4. Put the project ref in `docs/config.js` and `supabase/migrations/002_schedule.sql`, then run the second migration.
+5. In GitHub, Settings, Pages: deploy from branch `main`, folder `/docs`.
+
+Changing a passcode in the function secrets signs out everyone who used the old one.

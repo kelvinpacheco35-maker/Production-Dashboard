@@ -1,0 +1,66 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { setup, ENV } from './fakes.mjs';
+const now0 = Date.parse('2026-12-22T18:00:00Z');
+const mk = (i, o = {}) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, facility: 'Arlington', customer: 'Acme', employee: 'Ann', hpp_date: '2026-12-22', press: 1, status: 'Draft', created_at: '2026-12-22T14:00:00Z', updated_at: '2026-12-22T15:00:00Z', incoming: [], finished: [], ...o });
+const range = { from: '2026-12-20T00:00:00Z', to: '2026-12-24T00:00:00Z' };
+const world = (sheets = [mk(1), mk(2)], env) => { let t = now0; const x = setup(sheets, { now: () => t, env }); return { ...x, tick: m => { t += m * 60e3; } }; };
+const view = async w => ({ 'x-dashboard-token': (await w.call({ action: 'unlock', passcode: 'view-pass' })).body.token });
+const admin = async w => ({ 'x-dashboard-token': (await w.call({ action: 'admin', password: 'admin-pass-1' })).body.token });
+
+test('nothing is readable without the passcode', async () => {
+  const w = world(); for (const h of [{}, { 'x-dashboard-token': 'x.y' }]) assert.equal((await w.call({ action: 'data', ...range }, h)).status, 401);
+  assert.equal((await w.call({ action: 'unlock', passcode: 'nope' })).status, 401);
+  const good = (await view(w))['x-dashboard-token'], [b, s] = good.split('.');
+  const forged = btoa(JSON.stringify({ r: 'admin', e: now0 + 1e12 })).replace(/=+$/, '') + '.' + s;
+  assert.equal((await w.call({ action: 'data', ...range }, { 'x-dashboard-token': forged })).status, 401); assert.ok(b);
+});
+test('guessing is cut off after 10 tries', async () => {
+  const w = world(); for (let i = 0; i < 10; i++) await w.call({ action: 'unlock', passcode: 'x' + i }, { 'cf-connecting-ip': '1.1.1.1' });
+  assert.equal((await w.call({ action: 'unlock', passcode: 'view-pass' }, { 'cf-connecting-ip': '1.1.1.1' })).status, 429);
+  assert.equal((await w.call({ action: 'unlock', passcode: 'view-pass' }, { 'cf-connecting-ip': '2.2.2.2' })).status, 200);
+});
+test('viewers cannot change anything, admins can', async () => {
+  const w = world(), row = { item_code: ' a1 ', lbs_per_case: '34.5' };
+  assert.equal((await w.call({ action: 'save', kind: 'product', row }, await view(w))).status, 403);
+  assert.equal((await w.call({ action: 'sync' }, await view(w))).status, 403);
+  const r = await w.call({ action: 'save', kind: 'product', row }, await admin(w)); assert.equal(r.body.row.item_code, 'A1'); assert.equal(r.body.row.lbs_per_case, 34.5);
+  assert.equal((await w.call({ action: 'save', kind: 'constructor', row }, await admin(w))).status, 400);
+});
+test('bad entries are refused', async () => {
+  const w = world(), a = await admin(w), p = row => w.call({ action: 'save', kind: 'product', row }, a), e = row => w.call({ action: 'save', kind: 'employee', row }, a);
+  for (const v of ['abc', -1, 0, 1e9]) assert.equal((await p({ item_code: 'A', cph_350: v })).status, 400);
+  assert.equal((await p({ item_code: '' })).status, 400); assert.equal((await p({ item_code: 'A', same_as: 'A' })).status, 400); assert.equal((await p({ item_code: 'A', same_as: 'MISSING' })).status, 400);
+  await p({ item_code: 'A' }); assert.equal((await p({ item_code: 'B', same_as: 'a' })).status, 200); assert.equal((await p({ item_code: 'A', same_as: 'B' })).status, 400);
+  assert.equal((await e({ name: 'Ann', shift: 4 })).status, 400); assert.equal((await e({ name: 'Ann', verified: true })).status, 400); assert.equal((await e({ name: 'Ann', shift: 1, verified: true })).status, 200);
+});
+test('expired and changed passcodes stop working', async () => {
+  const w = world(), a = await admin(w), v = await view(w); w.tick(13 * 60);
+  assert.equal((await w.call({ action: 'save', kind: 'product', row: { item_code: 'A' } }, a)).status, 401); assert.equal((await w.call({ action: 'data', ...range }, v)).status, 200);
+  const other = world(undefined, { ...ENV, VIEW_PASSCODE: 'changed-1' }); assert.equal((await other.call({ action: 'data', ...range }, v)).status, 401);
+  assert.equal((await world(undefined, { ...ENV, VIEW_PASSCODE: '' }).call({ action: 'unlock', passcode: '' })).status, 503);
+});
+test('sync only reads, fetches only what changed, and drops voided sheets', async () => {
+  const w = world(), cron = { 'x-cron-key': 'cron-secret' };
+  assert.equal((await w.call({ action: 'sync' }, { 'x-cron-key': 'bad' })).status, 403);
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); w.tick(15);
+  w.source.calls.length = 0; w.source.sheets[0].updated_at = '2026-12-22T17:59:00Z'; w.source.sheets.push(mk(3));
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); assert.deepEqual(w.source.calls, ['list', 'get', 'get'], 'reuses its sign-in');
+  w.tick(15); w.source.sheets.splice(1, 1); await w.call({ action: 'sync' }, cron); assert.equal(w.store.sheetsMap.size, 2);
+  assert.ok(w.source.calls.every(c => ['login', 'list', 'get'].includes(c)));
+  assert.ok(![...w.store.sheetsMap.values()].some(s => 'notes' in s)); assert.equal(w.store.t.employees.get('ann').name, 'Ann');
+});
+test('a long backlog is worked off over several runs', async () => {
+  const w = world(Array.from({ length: 340 }, (_, i) => mk(i + 1))), cron = { 'x-cron-key': 'cron-secret' };
+  const left = []; for (let i = 0; i < 3; i++) { left.push((await w.call({ action: 'sync' }, cron)).body.pending); w.tick(15); } assert.deepEqual(left, [190, 40, 0]);
+});
+test('signs in again when its session has ended', async () => {
+  const w = world(), cron = { 'x-cron-key': 'cron-secret' }; await w.call({ action: 'sync' }, cron); w.source.tokens.clear(); w.tick(15);
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.ok, true);
+});
+test('a wrong PIN pauses the sync so the account is not locked, and old data stays up', async () => {
+  const w = world(undefined, { ...ENV, SOURCE_PIN: '000000' }), cron = { 'x-cron-key': 'cron-secret' };
+  for (let i = 0; i < 4; i++) { await w.call({ action: 'sync' }, cron); w.tick(4); } assert.equal(w.source.calls.filter(c => c === 'login').length, 1);
+  const d = await w.call({ action: 'data', ...range }, await view(w)); assert.equal(d.status, 200); assert.match(d.body.status.error, /Could not sign in/);
+});
+test('if the timer is late the first visitor refreshes the data', async () => {
+  const w = world(), d = await w.call({ action: 'data', ...range }, await view(w)); assert.equal(d.body.sheets.length, 2); assert.equal(d.body.status.error, null);
+});

@@ -1,0 +1,79 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import * as M from '../docs/metrics.js';
+const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} vs ${b}`);
+let n = 0;
+// Times are plant clock in December (UTC-6). Example names and numbers are invented.
+const at = (d, t) => new Date(Date.parse(`${d}T${t}:00-06:00`)).toISOString();
+const sheet = o => ({ id: String(++n), press: 3, customer: 'Acme', po: '1', employee: 'Ann', headcount: 4, measurement_mode: 'Cases', status: 'Completed', void_state: null, ...o,
+  incoming: (o.q || o.times.map(() => 40)).map((c, i) => ({ item_code: (o.items || [])[i] || 'A1', pallet_id: `${i}`, cases_received: c })), finished: o.times.map((t, i) => ({ pallet_id: `${i}`, full_cases: 1, completion_time: t && t + ':00' })) });
+const products = M.toMap([{ item_code: 'A1', lbs_per_case: 25, cph_350: 8, fill_350: 500, labor_350: 4, cph_425: 10, fill_425: 600, labor_425: 5, cph_press4: 9 }, { item_code: 'B2', lbs_per_case: 10, cph_350: 5, fill_350: 400, labor_350: 2 }, { item_code: 'A11', same_as: 'A1' }], p => p.item_code);
+const staff = M.toMap([{ name_key: 'ann', name: 'Ann', shift: 1 }, { name_key: 'bob', name: 'Bob', shift: 2 }, { name_key: 'cy', name: 'Cy', shift: 3 }, { name_key: 'an', name: 'An', same_as: 'ann' }], e => e.name_key);
+const D = '2026-12-22', run = (sheets, press = 3, shift = 1, date = D, ov) => M.pressShift(M.buildPallets(sheets, products, staff, ov), press, date, shift);
+
+test('one product: pounds from incoming cases, hours from first sheet to last pallet, no breaks taken out', () => {
+  const r = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:30'), times: ['07:00', '08:00'] })]);
+  assert.equal(r.pounds, 2000); near(r.hours, 2); near(r.lbsPerHour, 1000); near(r.targetLbsPerHour, 4000);
+  near(r.efficiency, .25); near(r.cyclesPerHour, 2); near(r.laborPct, .25); near(r.targetPounds, 8000);
+  assert.equal(r.buckets.length, 9); assert.equal(r.buckets[1].lbs, 1000); assert.equal(r.buckets[2].lbs, 1000);
+});
+test('product mix and crew size follow the plant formula: target labor hours ÷ actual labor hours', () => {
+  const r = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '07:05'), times: ['07:00'], q: [160] }), sheet({ created_at: at(D, '07:05'), submitted_at: at(D, '08:10'), times: ['08:00'], items: ['B2'], q: [200], headcount: 3 })]);
+  near(r.efficiency, (4000 / 4000 + 2000 / 2000) / 2); near(r.laborPct, (1 * 4 + 1 * 2) / (1 * 4 + 1 * 3));
+});
+test('the half hour at the end of a shift is shown as an hourly rate', () => {
+  const b = run([sheet({ created_at: at(D, '13:30'), submitted_at: at(D, '14:20'), times: ['14:10'] })]).buckets.at(-1);
+  assert.equal(b.lbs, 1000); near(b.lbsPerHour, 2000); near(b.efficiency, .5);
+});
+test('overlap goes to the operator who captured it', () => {
+  const s = [sheet({ created_at: at(D, '14:00'), submitted_at: at(D, '14:20'), times: ['14:15'] }), sheet({ employee: 'Bob', created_at: at(D, '14:05'), submitted_at: at(D, '14:40'), times: ['14:15'] })];
+  assert.equal(run(s, 3, 1).pallets, 1); assert.equal(run(s, 3, 2).pallets, 1);
+  assert.equal(run([sheet({ employee: 'an', created_at: at(D, '14:00'), submitted_at: at(D, '14:29'), times: ['14:25'] })], 3, 1).pallets, 1, 'matched misspelling');
+});
+test('third shift belongs to the day it started, on both sides of midnight', () => {
+  const s = [sheet({ employee: 'Cy', created_at: at(D, '22:10'), submitted_at: at('2026-12-23', '02:00'), times: ['23:30', '00:30', '01:45'] }), sheet({ employee: 'Cy', created_at: at('2026-12-23', '04:00'), submitted_at: at('2026-12-23', '06:20'), times: ['05:50', '06:15'] })];
+  const r = run(s, 3, 3); assert.equal(r.pallets, 5); assert.deepEqual(r.buckets.map(b => b.pallets), [0, 1, 1, 1, 0, 0, 0, 1, 1]);
+  assert.equal(run(s, 3, 3, '2026-12-23').pallets, 0);
+});
+test('AM/PM slips are corrected and marked', () => {
+  const s = sheet({ created_at: at(D, '11:50'), submitted_at: at(D, '14:10'), times: ['23:43', '12:45', '13:50'] }), t = M.resolveTimes(s);
+  assert.equal(M.clock(t[0].t), '11:43 AM'); assert.equal(t[0].flag, 'ampm'); assert.equal(t[1].flag, null);
+  const night = M.resolveTimes(sheet({ created_at: at(D, '22:34'), submitted_at: at('2026-12-23', '04:02'), times: ['22:34', '11:47', '00:15'] }));
+  assert.equal(M.clock(night[1].t), '11:47 PM'); assert.ok(night[0].t < night[1].t && night[1].t < night[2].t);
+});
+test('paper caught up at the end of a shift is trusted, impossible times are marked', () => {
+  const t = M.resolveTimes(sheet({ created_at: at(D, '13:26'), submitted_at: at(D, '13:27'), times: ['07:10', '09:35', '13:07'] }));
+  assert.deepEqual(t.map(x => x.flag), [null, null, null]);
+  assert.equal(M.resolveTimes(sheet({ created_at: at(D, '08:00'), submitted_at: at(D, '08:10'), times: ['15:00'] }))[0].flag, 'doubt');
+});
+test('open pallets wait, blank headcount uses the labor target and says so', () => {
+  const r = run([sheet({ status: 'Draft', headcount: null, created_at: at(D, '06:00'), updated_at: at(D, '07:01'), times: ['07:00', null] })]);
+  assert.equal(r.pallets, 1); assert.equal(r.pounds, 1000); assert.equal(r.laborEstimated, true); near(r.laborPct, .25);
+});
+test('missing master data never turns into a zero or a wrong percentage', () => {
+  const r = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00', '08:00'], items: ['ZZ', 'A1'] })]);
+  assert.equal(r.lbsMissing, 40); assert.equal(r.pounds, 1000); near(r.coverage, .5); near(r.efficiency, .25); assert.equal(r.targetPounds, null);
+  assert.deepEqual([...r.needs.get('ZZ')], ['lbs per case', 'cycles/hr (350L)', 'lbs/cycle (350L)']);
+  const none = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00'], items: ['ZZ'] })]);
+  assert.equal(none.efficiency, null); assert.equal(none.lbsPerHour, null);
+});
+test('press 4 has its own cycles per hour, 425L and 350L targets stay apart, typo codes borrow targets', () => {
+  assert.equal(M.targetsFor(products.get('A1'), 4).cph, 9); assert.equal(M.targetsFor(products.get('A1'), 1).cph, 10); assert.equal(M.targetsFor(products.get('A1'), 2).cph, 8);
+  assert.equal(M.findProduct(' a11 ', products).item_code, 'A1');
+});
+test('pounds sheets need no case weight; left-out and voided sheets do not count', () => {
+  const s = sheet({ measurement_mode: 'Pounds', created_at: at(D, '06:00'), submitted_at: at(D, '07:10'), times: ['07:00'], q: [1800] });
+  assert.equal(run([s]).pounds, 1800); assert.equal(run([s], 3, 1, D, new Map([[s.id, { excluded: true }]])).pallets, 0); assert.equal(run([{ ...s, void_state: 'Voided' }]).pallets, 0);
+});
+test('live shift: the finishing shift stays up through the overlap', () => {
+  const c = t => M.currentShift(M.wall(at(D, t)));
+  assert.deepEqual([c('06:29'), c('06:30'), c('14:29'), c('14:30'), c('22:30'), c('02:00')], [{ date: '2026-12-21', shift: 3 }, { date: D, shift: 1 }, { date: D, shift: 1 }, { date: D, shift: 2 }, { date: D, shift: 3 }, { date: '2026-12-21', shift: 3 }]);
+});
+test('daylight saving: plant clock is used in summer and winter', () => {
+  assert.equal(M.clock(M.wall('2026-07-01T11:00:00Z')), '6:00 AM'); assert.equal(M.clock(M.wall('2026-12-01T12:00:00Z')), '6:00 AM');
+  assert.equal(M.clock(M.wall('2026-12-01 12:00:00.123456+00')), '6:00 AM');
+});
+test('a matched typo passes its needs to the main product', () => {
+  const p = M.toMap([{ item_code: 'A1', lbs_per_case: 25, cph_350: 8, fill_350: 500, labor_350: 4 }, { item_code: 'A11', same_as: 'A1' }], x => x.item_code);
+  const s = [sheet({ press: 1, items: ['A11'], created_at: at(D, '06:00'), submitted_at: at(D, '07:10'), times: ['07:00'] })];
+  assert.deepEqual(M.productMissing(p.get('A1'), M.rollUp(M.productUsage(s), p).get('A1')), ['cycles/hr 425L', 'lbs/cycle 425L', 'labor 425L']);
+  assert.deepEqual([...M.pressShift(M.buildPallets(s, p, staff), 1, D, 1).needs.keys()], ['A1']);
+});
