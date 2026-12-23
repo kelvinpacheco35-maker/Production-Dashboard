@@ -1,7 +1,8 @@
 // The dashboard's whole server. index.ts connects it to Supabase; the tests connect it to stand-ins.
 // It can only call three reading actions on the reconciliation app: login, list and get.
 const SOURCE_ACTIONS = new Set(['login', 'list', 'get']);
-const KEEP_DAYS = 60, MAX_PER_RUN = 150, STALE_MINUTES = 16;
+// Supabase allows a function 30 calls to other functions per run: two sign-ins, two lists and 25 sheets fit.
+const KEEP_DAYS = 60, MAX_PER_RUN = 25, STALE_MINUTES = 16;
 const enc = new TextEncoder();
 const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
@@ -89,10 +90,10 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       const have = await store.versions();
       const changed = recent.filter(s => Date.parse(have.get(s.id) || 0) !== Date.parse(s.updated_at)).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
       const take = changed.slice(0, MAX_PER_RUN), done = [];
-      let failed = 0;
-      for (let i = 0; i < take.length; i += 5) {
+      let failed = '';
+      for (let i = 0; i < take.length && !failed; i += 5) {
         const got = await Promise.allSettled(take.slice(i, i + 5).map(s => source('get', { id: s.id }, token)));
-        for (const g of got) if (g.status === 'fulfilled' && g.value.sheet) done.push(slim(g.value.sheet)); else failed++;
+        for (const g of got) if (g.status === 'fulfilled' && g.value.sheet) done.push(slim(g.value.sheet)); else failed ||= g.reason?.message || 'unreadable answer';
       }
       if (done.length) await store.saveSheets(done);
       // A sheet that was voided drops off the list, so it drops off here too.
@@ -102,7 +103,7 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       }
       await store.addEmployees([...new Map(done.map(s => [nameKey(s.employee), String(s.employee || '').trim()])).entries()].filter(([k]) => k));
       const pending = changed.length - done.length;
-      await store.patchState({ last_ok: new Date(now()).toISOString(), last_error: failed ? `${failed} sheets could not be read and will be tried again.` : null, pending, running_until: new Date(0).toISOString() });
+      await store.patchState({ last_ok: new Date(now()).toISOString(), last_error: failed ? `Some sheets could not be read and will be tried again (${failed}).`.slice(0, 300) : null, pending, running_until: new Date(0).toISOString() });
       return { ok: true, updated: done.length, pending };
     } catch (e) {
       await store.patchState({ last_error: String(e.message || e).slice(0, 300), running_until: new Date(0).toISOString() });

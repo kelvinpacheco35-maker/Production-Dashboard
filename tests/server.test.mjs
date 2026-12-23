@@ -49,8 +49,9 @@ test('sync only reads, fetches only what changed, and drops voided sheets', asyn
   assert.ok(![...w.store.sheetsMap.values()].some(s => 'notes' in s)); assert.equal(w.store.t.employees.get('ann').name, 'Ann');
 });
 test('a long backlog is worked off over several runs', async () => {
-  const w = world(Array.from({ length: 340 }, (_, i) => mk(i + 1))), cron = { 'x-cron-key': 'cron-secret' };
-  const left = []; for (let i = 0; i < 3; i++) { left.push((await w.call({ action: 'sync' }, cron)).body.pending); w.tick(15); } assert.deepEqual(left, [190, 40, 0]);
+  const w = world(Array.from({ length: 60 }, (_, i) => mk(i + 1))), cron = { 'x-cron-key': 'cron-secret' };
+  const left = []; for (let i = 0; i < 3; i++) { left.push((await w.call({ action: 'sync' }, cron)).body.pending); w.tick(15); } assert.deepEqual(left, [35, 10, 0]);
+  w.source.calls.length = 0; w.source.sheets.forEach(s => { s.updated_at = '2026-12-22T17:59:00Z'; }); w.source.tokens.clear(); await w.call({ action: 'sync' }, cron); assert.ok(w.source.calls.length <= 30, 'stays inside the host limit');
 });
 test('signs in again when its session has ended', async () => {
   const w = world(), cron = { 'x-cron-key': 'cron-secret' }; await w.call({ action: 'sync' }, cron); w.source.tokens.clear(); w.tick(15);
