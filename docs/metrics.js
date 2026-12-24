@@ -11,6 +11,7 @@ export const SHIFTS = {
   3: { name: '3rd shift', start: 22 * 60, end: 30.5 * 60, label: '10:00 PM – 6:30 AM' },
 };
 const DAY = 1440;
+const MIN_COVERAGE = 0.75; // below this share of pallets with targets, a press gets no percentages
 const GRACE = 90; // minutes an operator may start early or stay late before the clock decides the shift
 
 const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -179,7 +180,7 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
     if (p.lbs !== null && p.cph && p.fill) {
       const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
       tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
-      b.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
+      b.covered++; b.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
       if (p.labor && heads) {
         tgtLab += th * p.labor; actLab += h * heads; b.tgtLab += th * p.labor; b.heads.push(heads);
         if (!p.heads) { out.laborEstimated = true; b.laborEstimated = true; }
@@ -192,17 +193,17 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
   }
   if (out.hours > 0 && !(out.lbsMissing && !out.pounds)) out.lbsPerHour = out.pounds / out.hours;
   out.coverage = out.pallets ? list.filter(p => p.lbs !== null && p.cph && p.fill).length / list.length : null;
-  if (tgtH > 0) {
+  if (tgtH > 0 && out.coverage >= MIN_COVERAGE) {
     out.targetLbsPerHour = covLb / tgtH; out.targetCyclesPerHour = cycles / tgtH;
     if (covH > 0) { out.efficiency = tgtH / covH; out.cyclesPerHour = cycles / covH; }
     if (out.coverage === 1) out.targetPounds = out.targetLbsPerHour * out.hours;
   }
-  if (actLab > 0) out.laborPct = tgtLab / actLab;
+  if (actLab > 0 && out.coverage >= MIN_COVERAGE) out.laborPct = tgtLab / actLab;
   for (const b of out.buckets) {
     const h = (b.b - b.a) / 60;
     b.now = now >= b.a && now < b.b; b.future = now < b.a;
     b.lbsPerHour = b.pallets && !(b.missing && !b.lbs) ? b.lbs / h : null;
-    if (b.tgtH > 0 && !b.missing) {
+    if (b.tgtH > 0 && b.covered === b.pallets) { // a half-covered hour would look worse than it was
       b.target = b.covLb / b.tgtH; b.efficiency = b.tgtH / h; b.cyclesPerHour = b.cycles / h;
       if (b.heads.length) b.laborPct = b.tgtLab / (h * (b.heads.reduce((x, y) => x + y, 0) / b.heads.length));
     }
@@ -220,7 +221,7 @@ export function makeBuckets(A, B) {
   const list = [];
   for (let a = A; a < B; a += 60) {
     const b = Math.min(a + 60, B);
-    list.push({ a, b, pallets: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+    list.push({ a, b, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
   }
   return list;
 }

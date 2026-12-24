@@ -50,7 +50,7 @@ test('open pallets wait, blank headcount uses the labor target and says so', () 
 });
 test('missing master data never turns into a zero or a wrong percentage', () => {
   const r = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00', '08:00'], items: ['ZZ', 'A1'] })]);
-  assert.equal(r.lbsMissing, 40); assert.equal(r.pounds, 1000); near(r.coverage, .5); near(r.efficiency, .25); assert.equal(r.targetPounds, null);
+  assert.equal(r.lbsMissing, 40); assert.equal(r.pounds, 1000); near(r.coverage, .5); assert.equal(r.efficiency, null); assert.equal(r.laborPct, null);
   assert.deepEqual([...r.needs.get('ZZ')], ['lbs per case', 'cycles/hr (350L)', 'lbs/cycle (350L)']);
   const none = run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00'], items: ['ZZ'] })]);
   assert.equal(none.efficiency, null); assert.equal(none.lbsPerHour, null);
@@ -76,4 +76,9 @@ test('a matched typo passes its needs to the main product', () => {
   const s = [sheet({ press: 1, items: ['A11'], created_at: at(D, '06:00'), submitted_at: at(D, '07:10'), times: ['07:00'] })];
   assert.deepEqual(M.productMissing(p.get('A1'), M.rollUp(M.productUsage(s), p).get('A1')), ['cycles/hr 425L', 'lbs/cycle 425L', 'labor 425L']);
   assert.deepEqual([...M.pressShift(M.buildPallets(s, p, staff), 1, D, 1).needs.keys()], ['A1']);
+});
+test('two POs mixed on one press: no score while most pallets lack targets, a score once nearly all have them', () => {
+  const mix = items => run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00', '07:01', '07:30', '07:31'], items })]);
+  const few = mix(['ZZ', 'A1', 'ZZ', 'ZZ']); assert.equal(few.efficiency, null); assert.equal(few.laborPct, null); assert.equal(few.buckets[1].efficiency, null);
+  const most = mix(['A1', 'A1', 'A1', 'ZZ']); near(most.efficiency, .75 / 1.5); assert.equal(most.targetPounds, null);
 });

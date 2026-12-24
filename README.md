@@ -14,6 +14,7 @@ This repository is public so the site can be hosted. Never commit passwords, cus
 - **Hours**: first sheet opened to last completed pallet. Breaks and lunch are not deducted.
 - **Efficiency**: target press hours ÷ hours run, where target press hours = pounds ÷ (lbs per cycle × cycles per hour), summed over products.
 - **Lbs/labor hr %**: target labor hours ÷ actual labor hours. A blank headcount uses the product's labor target and is marked as estimated.
+- **Missing targets**: a press gets no percentages until at least 75% of its pallets have targets, and an hour gets none until all of its pallets do.
 - **Cycles per hour** is an estimate (pounds ÷ lbs per cycle). The sheets do not record cycles.
 - **Completion times** with AM and PM swapped are corrected from the time the sheet was open, and marked in Data check.
 

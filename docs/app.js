@@ -143,14 +143,15 @@ function press(r, now) {
   const head = last => `<div class="phead"><h2>Press ${r.press}</h2><span class="job" title="${esc(job.replace(/<[^>]+>/g, ''))}">${job}</span><span class="last">${last}</span></div>`;
   if (!r.pallets) return `<section class="press" aria-label="Press ${r.press}">${head(`${r.vessel}L`)}<div class="idle">${L ? 'Sheet open, no pallets completed yet' : now < M.shiftStart(r.date, r.shift) ? 'This shift has not started' : 'No sheets for this shift'}</div></section>`;
   const none = '<span class="none">–</span>', partial = r.coverage < 1;
+  const noTarget = r.coverage ? `Targets on ${pct0(r.coverage)} of pallets` : 'No target yet';
   const k = (h, v, d) => `<div><h3>${h}</h3><p class="v">${v}</p><p class="d" title="${esc(d)}">${esc(d)}</p></div>`;
   const useCases = r.lbsMissing > 0 && r.cases > 0 && !r.buckets.some(b => b.lbs && b.missing === false);
   const total = r.pounds ? n0(r.pounds) + (r.lbsMissing ? '+' : '') : none;
-  const kp = k('Lbs per hour', r.lbsPerHour ? n0(r.lbsPerHour) + (r.lbsMissing ? '+' : '') : none, r.targetLbsPerHour ? `Target ${n0(r.targetLbsPerHour)}` : 'No target yet')
-    + k('Cycles per hour (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : 'No target yet')
+  const kp = k('Lbs per hour', r.lbsPerHour ? n0(r.lbsPerHour) + (r.lbsMissing ? '+' : '') : none, r.targetLbsPerHour ? `Target ${n0(r.targetLbsPerHour)}` : noTarget)
+    + k('Cycles per hour (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : noTarget)
     + k('Total pounds', total, r.cases ? `${n0(r.cases)} cases, ${r.pallets} pallets` : `${r.pallets} pallets`)
-    + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? `Target 100%${partial ? `, on ${pct0(r.coverage)} of pallets` : ''}` : 'No target yet')
-    + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : 'No target yet');
+    + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? `Target 100%${partial ? `, on ${pct0(r.coverage)} of pallets` : ''}` : noTarget)
+    + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
   const val = b => (useCases ? (b.qty ? b.qty / ((b.b - b.a) / 60) : null) : b.lbsPerHour);
   const top = Math.max(1, ...r.buckets.map(b => Math.max(val(b) || 0, useCases ? 0 : b.target || 0))) * 1.2;
   let named = null;
