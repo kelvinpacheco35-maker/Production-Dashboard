@@ -132,12 +132,23 @@ function mark(x) {
 }
 const hourName = b => { const h = w => ((Math.floor(w / 60) % 24) + 24) % 24, f = w => { const m = w % 60; return `${h(w) % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}`; }; return `${f(b.a)}–${f(b.b)}`; };
 function board(main, t) {
-  const now = nowWall();
+  const now = nowWall(), shown = [1, 2, 3, 4].map(p => M.pressShift(S.data.built, p, t.date, t.shift, now));
+  // Every press uses the same scale, so a bar means the same thing everywhere.
+  const top = Math.min(2, Math.max(1.1, ...shown.flatMap(r => r.buckets.map(b => b.known + (b.covered < b.pallets ? NO_TARGET : 0))))) * 1.14;
   main.className = 'board';
-  main.innerHTML = [1, 2, 3, 4].map(p => press(M.pressShift(S.data.built, p, t.date, t.shift, now), now)).join('');
+  main.innerHTML = shown.map(r => press(r, now, top)).join('');
   main.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'products') S.filter = { q: b.dataset.q || '', need: false }; show(b.dataset.go); });
 }
-function press(r, now) {
+const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'], REST = '#7d858e', NO_TARGET = 0.3;
+const colorOf = i => COLORS[i] || REST;
+function runName(r) {
+  if (r.items > 1) return `${r.customer}, ${r.items} items, PO ${r.po}`;
+  const name = r.named ? r.name : r.name ? `Item ${r.name}` : 'No item code';
+  const same = r.customer && name.toLowerCase().startsWith(r.customer.toLowerCase().split(' ')[0]);
+  return `${name}, ${same || !r.customer ? '' : r.customer + ' '}PO ${r.po || 'missing'}`;
+}
+const runTotal = r => (r.mode === 'Pounds' || !r.lbsMissing ? `${n0(r.lbs)} lb` : `${n0(r.qty)} cases`);
+function press(r, now, top) {
   const L = r.latest, prod = L && M.findProduct(L.item, S.data.products);
   const job = L ? `<b>${esc(prod?.description || L.item || 'No item yet')}</b> ${[L.customer, L.po && `PO ${L.po}`, L.person?.name || L.employee, L.headcount ? `crew of ${L.headcount}` : 'no headcount'].filter(Boolean).map(esc).join(', ')}` : '';
   const head = last => `<div class="phead"><h2>Press ${r.press}</h2><span class="job" title="${esc(job.replace(/<[^>]+>/g, ''))}">${job}</span><span class="last">${last}</span></div>`;
@@ -145,30 +156,35 @@ function press(r, now) {
   const none = '<span class="none">–</span>', partial = r.coverage < 1;
   const noTarget = r.coverage ? `Targets on ${pct0(r.coverage)} of pallets` : 'No target yet';
   const k = (h, v, d) => `<div><h3>${h}</h3><p class="v">${v}</p><p class="d" title="${esc(d)}">${esc(d)}</p></div>`;
-  const useCases = r.lbsMissing > 0 && r.cases > 0 && !r.buckets.some(b => b.lbs && b.missing === false);
   const total = r.pounds ? n0(r.pounds) + (r.lbsMissing ? '+' : '') : none;
   const kp = k('Lbs per hour', r.lbsPerHour ? n0(r.lbsPerHour) + (r.lbsMissing ? '+' : '') : none, r.targetLbsPerHour ? `Target ${n0(r.targetLbsPerHour)}` : noTarget)
     + k('Cycles per hour (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : noTarget)
     + k('Total pounds', total, r.cases ? `${n0(r.cases)} cases, ${r.pallets} pallets` : `${r.pallets} pallets`)
-    + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? `Target 100%${partial ? `, on ${pct0(r.coverage)} of pallets` : ''}` : noTarget)
+    + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? (partial ? `From ${pct0(r.coverage)} of pallets` : 'Target 100%') : noTarget)
     + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
-  const val = b => (useCases ? (b.qty ? b.qty / ((b.b - b.a) / 60) : null) : b.lbsPerHour);
-  const top = Math.max(1, ...r.buckets.map(b => Math.max(val(b) || 0, useCases ? 0 : b.target || 0))) * 1.2;
-  let named = null;
+  const tip = x => `${runName(x)}: ${x.pallets} pallets, ${runTotal(x)}, ${M.clock(x.first)} to ${M.clock(x.last)}`;
+  const legend = `<ul class="runs" aria-label="Runs this shift">${r.runs.slice(0, COLORS.length).map(x => `<li title="${esc(tip(x))}"><i style="background:${colorOf(x.index)}"></i>${esc(runName(x))} <b>${runTotal(x)}</b></li>`).join('')}${r.runs.length > COLORS.length ? `<li title="${esc(r.runs.slice(COLORS.length).map(tip).join('\n'))}"><i style="background:${REST}"></i>${r.runs.length - COLORS.length} more runs</li>` : ''}</ul>`;
   const cols = r.buckets.map(b => {
-    const v = val(b), cur = b.now ? ' now' : '';
-    let tg = '';
-    if (!useCases && b.target) { tg = `<div class="tgt" style="bottom:${(b.target / top) * 100}%"></div>`; named ??= b.target; }
-    return `<div class="col">${tg}${v ? `<div class="bar${cur}" style="height:${(v / top) * 100}%"></div><span class="val" style="bottom:${(v / top) * 100}%">${n0(v)}</span>` : ''}</div>`;
+    if (!b.pallets) return '<div class="col"></div>';
+    let y = 0; const parts = [...b.parts.values()].sort((a, c) => a.run - c.run);
+    const seg = (x, size, open) => {
+      const from = y; y = Math.min(y + size, top); const h = y - from; if (h <= 0) return '';
+      return `<div class="seg${b.now ? ' now' : ''}${open ? ' open' : ''}" style="--c:${colorOf(x.run)};bottom:calc(${(from / top) * 100}% + ${from ? 2 : 0}px);height:calc(${(h / top) * 100}% - ${from ? 2 : 0}px)" title="${esc(runName(r.runs[x.run]))}: ${open ? 'no target yet' : pct0(x.efficiency)}"></div>`;
+    };
+    const lacking = parts.filter(x => x.noTarget);
+    const bars = parts.filter(x => x.tgtH).map(x => seg(x, x.efficiency)).join('') + lacking.map(x => seg(x, NO_TARGET / lacking.length, true)).join('');
+    const label = b.efficiency ? (b.now ? '' : mark(b.efficiency)) + pct0(b.efficiency) : b.known ? `${pct0(b.known)}+` : '<small>No target</small>';
+    return `<div class="col">${bars}<span class="val" style="bottom:${Math.min(y / top, .9) * 100}%">${label}</span></div>`;
   }).join('');
   const row = (label, cls, f) => `<div class="r l ${cls}">${label}</div>` + r.buckets.map(b => `<div class="r ${cls}${b.now ? ' now' : ''}">${f(b)}</div>`).join('');
   const dash = b => (b.pallets ? none : '');
-  const chart = `<div class="chart" role="group" aria-label="Hour by hour"><div class="cap">${useCases ? 'Cases per hour' : 'Lbs per hour'}${named ? `<i style="bottom:${(named / top) * 100}%">Target</i>` : ''}</div>${cols}`
-    + row('Hour', 'h', hourName) + row('Efficiency', 'e', b => (b.efficiency ? (b.now ? '' : mark(b.efficiency)) + pct0(b.efficiency) : dash(b)))
+  const pounds = b => { const h = (b.b - b.a) / 60; return !b.pallets ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} cs` : none; };
+  const chart = `<div class="chart" style="--at:${(1 / top) * 100}%" role="group" aria-label="Efficiency hour by hour"><div class="cap">Efficiency<i style="bottom:${(1 / top) * 100}%">100%</i></div>${cols}`
+    + row('Hour', 'h', hourName) + row('Lbs/hr', 'e', pounds)
     + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
-  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}`)}<div class="kpis">${kp}</div>${note}${chart}</section>`;
+  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
 }
 
 // ---------- master data ----------

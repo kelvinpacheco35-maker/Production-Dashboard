@@ -82,3 +82,21 @@ test('two POs mixed on one press: no score while most pallets lack targets, a sc
   const few = mix(['ZZ', 'A1', 'ZZ', 'ZZ']); assert.equal(few.efficiency, null); assert.equal(few.laborPct, null); assert.equal(few.buckets[1].efficiency, null);
   const most = mix(['A1', 'A1', 'A1', 'ZZ']); near(most.efficiency, .75 / 1.5); assert.equal(most.targetPounds, null);
 });
+test('runs: every product and PO stays visible after a changeover, split sheets join, order never changes', () => {
+  const s = [
+    sheet({ po: 'LTD-1', created_at: at(D, '06:00'), submitted_at: at(D, '07:05'), times: ['06:30', '07:00'] }),
+    sheet({ po: 'ltd 1', created_at: at(D, '07:05'), submitted_at: at(D, '08:00'), times: ['07:30'] }),
+    sheet({ po: '2', created_at: at(D, '08:00'), submitted_at: at(D, '09:10'), times: ['08:30', '09:00'], items: ['ZZ', 'ZZ'] }),
+    sheet({ po: '2', created_at: at(D, '09:10'), submitted_at: at(D, '10:10'), times: ['09:30'], items: ['B2'] })];
+  const r = run(s);
+  assert.deepEqual(r.runs.map(x => [x.po, x.name, x.pallets, x.lbs, x.lbsMissing]), [['LTD-1', 'A1', 3, 3000, false], ['2', 'ZZ', 2, 0, true], ['2', 'B2', 1, 400, false]]);
+  assert.equal(r.runs.reduce((a, x) => a + x.pallets, 0), r.pallets);
+  assert.deepEqual(run(s.slice(0, 3)).runs.map(x => x.name), ['A1', 'ZZ'], 'earlier runs keep their place');
+  const nine = r.buckets[3]; assert.deepEqual([...nine.parts.values()].map(x => [x.run, x.noTarget]), [[1, 1], [2, 0]]); assert.equal(nine.efficiency, null); near(nine.known, 400 / 2000);
+});
+test('runs: the colored parts of a bar add up to the hour, and a mixed PO is one run', () => {
+  const r = run([sheet({ po: '1', created_at: at(D, '06:00'), submitted_at: at(D, '06:50'), times: ['06:30'] }), sheet({ po: '3', created_at: at(D, '06:31'), submitted_at: at(D, '07:00'), times: ['06:55'], items: ['B2'] })]);
+  const b = r.buckets[0]; near([...b.parts.values()].reduce((a, x) => a + x.efficiency, 0), b.efficiency); assert.equal(b.parts.size, 2);
+  const j = run([sheet({ po: '9', created_at: at(D, '06:00'), submitted_at: at(D, '07:00'), times: ['06:10', '06:20', '06:30', '06:40'], items: ['J1', 'J2', 'J3', 'J4'] })]);
+  assert.equal(j.runs.length, 1); assert.equal(j.runs[0].items, 4);
+});

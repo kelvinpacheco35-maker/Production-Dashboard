@@ -52,10 +52,16 @@ nav button[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 .chart{flex:1;min-height:0;display:grid;grid-template-columns:74px repeat(9,1fr);grid-template-rows:minmax(80px,1fr) repeat(4,auto);margin-top:6px}
 .chart .cap{position:relative;display:flex;align-items:flex-end;font-size:13px;font-weight:600;color:var(--soft);padding-bottom:4px;line-height:1.25}
 .col{position:relative;border-bottom:1px solid #b5b9be}
-.bar{position:absolute;left:50%;bottom:0;width:min(46px,58%);transform:translateX(-50%);background:var(--blue);border-radius:4px 4px 0 0}
-.bar.now{background:repeating-linear-gradient(135deg,var(--blue) 0 6px,#5a9dea 6px 12px)}
-.val{position:absolute;left:50%;transform:translateX(-50%);font-size:14px;font-weight:700;background:#fff;padding:0 3px;line-height:1.3;white-space:nowrap;z-index:2;border-radius:3px}
-.tgt{position:absolute;left:0;right:0;border-top:2px dashed #3a3f45;z-index:1}
+.seg{position:absolute;left:50%;width:min(46px,58%);transform:translateX(-50%);background:var(--c);border-radius:3px 3px 0 0}
+.seg.now{opacity:.55}
+.seg.open{background:repeating-linear-gradient(135deg,var(--c) 0 3px,#fff 3px 8px);border:1.5px solid var(--c)}
+.val{position:absolute;left:50%;transform:translateX(-50%);font-size:14px;font-weight:700;background:#fff;padding:0 3px;line-height:1.3;white-space:nowrap;z-index:2;border-radius:3px;display:flex;gap:4px;align-items:center}
+.val .mark{width:9px;height:9px}
+.val small{font-size:12.5px;font-weight:600;color:var(--soft)}
+.col::after{content:"";position:absolute;left:0;right:0;bottom:var(--at);border-top:2px dashed #3a3f45;z-index:1;pointer-events:none}
+.runs{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:1px 18px;font-size:13.5px}
+.runs li{display:flex;gap:6px;align-items:center;min-width:0}
+.runs i{width:13px;height:13px;border-radius:3px;flex:none}
 .cap i{position:absolute;right:6px;transform:translateY(50%);font-style:normal;color:var(--ink)}
 .r{font-size:13px;text-align:center;padding:1px 0;white-space:nowrap;display:flex;justify-content:center;align-items:center;gap:4px}
 .r.l{justify-content:flex-start;color:var(--soft);font-weight:600}

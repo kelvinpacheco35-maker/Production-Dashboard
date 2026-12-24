@@ -143,6 +143,27 @@ export function buildPallets(sheets, products, employees, overrides = new Map())
   return { pallets, info };
 }
 
+// ---------- Runs ----------
+// One run = one product on one PO, even when it is split over several sheets.
+// A PO with more than three products (mixed juice loads) counts as a single run.
+const poKey = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const productName = p => p.product?.description || p.product?.item_code || itemKey(p.item) || '';
+export function splitRuns(list) {
+  const kinds = new Map();
+  for (const p of list) { const k = poKey(p.sheet.po); if (!kinds.has(k)) kinds.set(k, new Set()); kinds.get(k).add(productName(p)); }
+  const runs = new Map();
+  for (const p of list) { // list is in time order, so runs keep their order (and color) as new ones start
+    const po = poKey(p.sheet.po), many = kinds.get(po).size > 3, key = `${po}|${many ? '*' : productName(p)}`;
+    let r = runs.get(key);
+    if (!r) runs.set(key, r = { index: runs.size, name: productName(p), items: many ? kinds.get(po).size : 1, named: !!p.product?.description, po: String(p.sheet.po ?? '').trim(), customer: p.product?.customer || String(p.sheet.customer ?? '').trim(), pallets: 0, qty: 0, lbs: 0, lbsMissing: false, covered: 0, first: p.t, last: p.t, mode: p.mode });
+    r.pallets++; r.qty += p.qty; r.lbs += p.lbs ?? 0; r.last = p.t;
+    if (p.lbs === null) r.lbsMissing = true;
+    if (p.lbs !== null && p.cph && p.fill) r.covered++;
+    p.run = r.index;
+  }
+  return [...runs.values()];
+}
+
 // ---------- 5. One press, one shift ----------
 // Hours counted: first sheet opened to last completed pallet. Breaks and lunch are not deducted.
 export function pressShift({ pallets, info }, press, date, shift, now = Infinity) {
@@ -153,13 +174,14 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
     press, vessel: PRESSES[press - 1].vessel, date, shift, pallets: list.length, cases: 0, pounds: 0, lbsMissing: 0,
     start: null, end: null, hours: 0, lbsPerHour: null, cyclesPerHour: null, efficiency: null, laborPct: null,
     targetLbsPerHour: null, targetCyclesPerHour: null, targetPounds: null, laborEstimated: false, coverage: null,
-    flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B,
+    flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B, runs: [],
   };
   const open = mine.filter(r => r.sheet.status === 'Draft').sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   const newest = open || [...mine].sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: newest.sheet.incoming?.at(-1)?.item_code, open: newest === open, person: newest.person };
   if (!list.length) return out;
 
+  out.runs = splitRuns(list);
   const first = list[0], run = Math.min(...mine.map(r => wall(r.sheet.created_at)));
   let start = run;
   if (run >= first.t) { // the sheet was opened after its first pallet came out
@@ -176,16 +198,19 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
     if (p.mode !== 'Pounds') out.cases += p.qty;
     if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, 'lbs per case'); } else out.pounds += p.lbs;
     const b = out.buckets.find(x => p.t < x.b) || out.buckets.at(-1);
+    if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0 });
+    const part = b.parts.get(p.run);
     b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.qty += p.qty;
     if (p.lbs !== null && p.cph && p.fill) {
       const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
       tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
-      b.covered++; b.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
+      b.covered++; b.tgtH += th; part.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
       if (p.labor && heads) {
         tgtLab += th * p.labor; actLab += h * heads; b.tgtLab += th * p.labor; b.heads.push(heads);
         if (!p.heads) { out.laborEstimated = true; b.laborEstimated = true; }
       } else if (!p.labor) need(out, p, 'labor target');
-    } else if (p.lbs !== null || !p.cph || !p.fill) {
+    } else {
+      part.noTarget++;
       if (!p.cph) need(out, p, `cycles/hr (${out.vessel}L)`);
       if (!p.fill) need(out, p, `lbs/cycle (${out.vessel}L)`);
     }
@@ -201,6 +226,8 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
   if (actLab > 0 && out.coverage >= MIN_COVERAGE) out.laborPct = tgtLab / actLab;
   for (const b of out.buckets) {
     const h = (b.b - b.a) / 60;
+    for (const x of b.parts.values()) x.efficiency = x.tgtH / h; // each run's share of the hour's bar
+    b.known = b.tgtH / h;
     b.now = now >= b.a && now < b.b; b.future = now < b.a;
     b.lbsPerHour = b.pallets && !(b.missing && !b.lbs) ? b.lbs / h : null;
     if (b.tgtH > 0 && b.covered === b.pallets) { // a half-covered hour would look worse than it was
@@ -221,7 +248,7 @@ export function makeBuckets(A, B) {
   const list = [];
   for (let a = A; a < B; a += 60) {
     const b = Math.min(a + 60, B);
-    list.push({ a, b, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+    list.push({ a, b, parts: new Map(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
   }
   return list;
 }
