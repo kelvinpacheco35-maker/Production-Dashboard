@@ -40,7 +40,7 @@ async function load(range) {
       if (S.admin && d.role !== 'admin') S.admin = null;
       const x = {
         raw: d, status: d.status, sheets: d.sheets,
-        products: M.toMap(d.products, p => p.item_code), employees: M.toMap(d.employees, e => e.name_key), overrides: M.toMap(d.overrides, o => o.sheet_id),
+        products: M.toMap(d.products, p => p.item_code), employees: M.withAppShifts(M.toMap(d.employees, e => e.name_key), d.people), overrides: M.toMap(d.overrides, o => o.sheet_id),
       };
       x.built = { ...M.buildPallets(x.sheets, x.products, x.employees, x.overrides), breaks: d.breaks || [] };
 
@@ -255,12 +255,12 @@ function people(main) {
   const rows = [...keys].map(k => ({ k, u: use.get(k), e: D.employees.get(k) || { name_key: k, name: use.get(k).name } }))
     .sort((a, b) => (a.e.shift || (a.e.same_as ? 8 : 0)) - (b.e.shift || (b.e.same_as ? 8 : 0)) || (b.u?.sheets || 0) - (a.u?.sheets || 0));
   const todo = rows.filter(r => !r.e.shift && !r.e.same_as && r.u);
-  main.innerHTML = `<h2>Employees</h2><p class="lead">The assigned shift decides where an operator's sheets go, including the overlaps at 2:00, 10:00 and 6:00. New names appear here on their own. If a name is misspelled, choose the right person under Same person as.</p>
+  main.innerHTML = `<h2>Employees</h2><p class="lead">The assigned shift decides where an operator's sheets go, including the overlaps at 2:00, 10:00 and 6:00. Shifts set in the reconciliation app, under Manage users, are used here on their own. Choose one here only for someone without a login, or to use a different shift. If a name is misspelled, choose the right person under Same person as.</p>
    <div class="tools">${adminBar()}<span class="grow"></span>${S.admin && todo.length ? `<button id="fill">Use the suggested shift for ${todo.length} unassigned</button>` : ''}</div>
    <div class="wrap ${S.admin ? 'can' : ''}"><table><thead><tr><th>Name on the sheet</th><th class="n">Sheets, 45 days</th><th>Presses</th><th>Suggested from times</th><th>Assigned shift</th><th>Same person as</th><th>Verified</th></tr></thead><tbody>${rows.map(r => `<tr data-key="${esc(r.k)}"><td><b>${esc(r.e.name)}</b></td><td class="n">${r.u?.sheets || 0}</td><td>${[...(r.u?.presses || [])].sort().join(', ')}</td>
-   <td>${r.u ? `${M.SHIFTS[r.u.suggested].name} <span class="none">(${r.u[r.u.suggested]} of ${r.u.sheets})</span>` : ''}</td><td class="${!r.e.shift && !r.e.same_as ? 'want' : ''}">${shiftSelect(r.e.shift, `data-k="shift" aria-label="${esc(r.e.name)} shift" ${S.admin && !r.e.same_as ? '' : 'disabled'}`)}</td>
+   <td>${r.u ? `${M.SHIFTS[r.u.suggested].name} <span class="none">(${r.u[r.u.suggested]} of ${r.u.sheets})</span>` : ''}</td><td class="${!r.e.shift && !r.e.same_as ? 'want' : ''}">${shiftSelect(r.e.app ? null : r.e.shift, `data-k="shift" aria-label="${esc(r.e.name)} shift" ${S.admin && !r.e.same_as ? '' : 'disabled'}`, r.e.app ? `${M.SHIFTS[r.e.shift].name} (from the app)` : undefined)}</td>
    <td><select data-k="same_as" aria-label="${esc(r.e.name)} same person as" ${S.admin ? '' : 'disabled'}><option value=""></option>${rows.filter(x => x.k !== r.k && !x.e.same_as).sort((a, b) => a.e.name.localeCompare(b.e.name)).map(x => `<option value="${esc(x.k)}" ${r.e.same_as === x.k ? 'selected' : ''}>${esc(x.e.name)}</option>`).join('')}</select></td>
-   <td><input type="checkbox" data-k="verified" style="width:18px" aria-label="${esc(r.e.name)} verified" ${r.e.verified ? 'checked' : ''} ${S.admin ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>`;
+   <td>${r.e.app ? '<span class="tag k">From the app</span>' : ''}<input type="checkbox" data-k="verified" ${r.e.app ? 'hidden' : ''} style="width:18px" aria-label="${esc(r.e.name)} verified" ${r.e.verified ? 'checked' : ''} ${S.admin ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>`;
   wireAdmin(main);
   main.querySelector('tbody').onchange = async e => {
     const tr = e.target.closest('tr'), r = rows.find(x => x.k === tr.dataset.key), g = k => tr.querySelector(`[data-k="${k}"]`);

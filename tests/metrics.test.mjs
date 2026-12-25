@@ -129,3 +129,14 @@ test('breaks and lunch come out of the hours, hour by hour and for the shift', (
   const last = M.pressShift({ ...M.buildPallets([sheet({ created_at: at(D, '13:00'), submitted_at: at(D, '14:29'), times: ['13:59', '14:29'] })], products, staff), breaks: [br('Lunch', '14:00', 30)] }, 3, D, 1);
   assert.ok(last.buckets.every(b => b.efficiency === null || Number.isFinite(b.efficiency))); assert.equal(last.buckets.at(-1).hours, 0);
 });
+
+test('shifts assigned in the app are used unless the dashboard has its own', () => {
+  const mine = M.toMap([{ name_key: 'ann', name: 'Ann', shift: null, same_as: null }, { name_key: 'bob', name: 'Bob', shift: 3 }, { name_key: 'bobb', name: 'Bobb', same_as: 'bob' }, { name_key: 'dee', name: 'Dee', shift: null }], e => e.name_key);
+  const m = M.withAppShifts(mine, [{ name: 'Ann', shift: 2, names: ['Ann', 'Annn', 'Dee', 'Pat'] }, { name: 'Bob', shift: 1, names: ['Bob', 'Bobb', 'Pat'] }, { name: 'New  Hire', shift: 1, names: [] }, { name: 'Dee', shift: 3, names: [] }]);
+  assert.equal(m.get('ann').shift, 2); assert.equal(m.get('ann').app, true); assert.equal(m.get('annn').shift, 2, 'a typo saved from the same login');
+  assert.equal(m.get('bob').shift, 3, 'set here wins'); assert.equal(m.get('bob').app, undefined); assert.equal(m.get('bobb').shift, undefined, 'still matched to Bob');
+  assert.equal(m.get('new hire').shift, 1); assert.equal(m.get('dee').shift, 3, 'her own login beats a name typed on another one'); assert.equal(m.get('pat'), undefined, 'typed on two logins with different shifts: the clock decides');
+  assert.equal(mine.get('ann').shift, null, 'the saved list is not changed'); assert.equal(M.withAppShifts(mine, undefined).size, 4);
+  const s = sheet({ employee: 'Ann', created_at: at(D, '14:05'), submitted_at: at(D, '15:00'), times: ['14:10', '14:20'] }); // the overlap
+  assert.equal(M.buildPallets([s], products, m).info[0].shift, 2); assert.equal(M.buildPallets([{ ...s, employee: 'New Hire' }], products, m).info[0].shift, 1);
+});

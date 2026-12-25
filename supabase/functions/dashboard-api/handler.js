@@ -1,5 +1,5 @@
 // The dashboard's whole server. index.ts connects it to Supabase; the tests connect it to stand-ins.
-// It can only call four reading actions on the reconciliation app: login, list, get and plan_list (the breaks).
+// It can only call four reading actions on the reconciliation app: login, list, get and plan_list (the breaks and assigned shifts).
 const SOURCE_ACTIONS = new Set(['login', 'list', 'get', 'plan_list']);
 // Supabase allows a function 30 calls to other functions per run: two sign-ins, two lists, the breaks and 25 sheets fit.
 const KEEP_DAYS = 60, MAX_PER_RUN = 25, STALE_MINUTES = 16;
@@ -103,13 +103,14 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       }
       await store.addEmployees([...new Map(done.map(s => [nameKey(s.employee), String(s.employee || '').trim()])).entries()].filter(([k]) => k));
       // The breaks are read again in full each time, so a cancelled or corrected one is right on the next refresh.
-      let breaks;
+      let breaks, people;
       try {
-        const got = (await source('plan_list', { facility: 'Arlington', breaks: true, from: new Date(oldest).toISOString().slice(0, 10) }, token)).breaks;
-        if (Array.isArray(got)) breaks = got.map(b => ({ press: b.press, shift: b.shift, shift_date: b.shift_date, kind: b.kind, minutes: b.minutes, started_at: b.started_at }));
+        const got = await source('plan_list', { facility: 'Arlington', breaks: true, people: true, from: new Date(oldest).toISOString().slice(0, 10) }, token);
+        if (Array.isArray(got.people)) people = got.people.map(p => ({ name: p.name, shift: p.shift, names: p.names }));
+        if (Array.isArray(got.breaks)) breaks = got.breaks.map(b => ({ press: b.press, shift: b.shift, shift_date: b.shift_date, kind: b.kind, minutes: b.minutes, started_at: b.started_at }));
       } catch (e) { failed ||= `breaks: ${e.message}`; }
       const pending = changed.length - done.length;
-      await store.patchState({ ...(breaks ? { breaks } : {}), last_ok: new Date(now()).toISOString(), last_error: failed ? `Some data could not be read and will be tried again (${failed}).`.slice(0, 300) : null, pending, running_until: new Date(0).toISOString() });
+      await store.patchState({ ...(breaks ? { breaks } : {}), ...(people ? { people } : {}), last_ok: new Date(now()).toISOString(), last_error: failed ? `Some data could not be read and will be tried again (${failed}).`.slice(0, 300) : null, pending, running_until: new Date(0).toISOString() });
       return { ok: true, updated: done.length, pending };
     } catch (e) {
       await store.patchState({ last_error: String(e.message || e).slice(0, 300), running_until: new Date(0).toISOString() });
@@ -179,7 +180,7 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       // Backup for the timer: if it is late, the first visitor brings the data up to date.
       if (!s.last_try || now() - Date.parse(s.last_try) > STALE_MINUTES * 60e3) { try { await sync(); } catch { /* shown through status */ } s = await store.state(); }
       const [sheets, products, employees, overrides] = await Promise.all([store.sheets(from.toISOString(), to.toISOString()), store.all('products'), store.all('employees'), store.all('sheet_overrides')]);
-      return { role, now: new Date(now()).toISOString(), status: status(s), sheets, products, employees, overrides, breaks: s.breaks || [] };
+      return { role, now: new Date(now()).toISOString(), status: status(s), sheets, products, employees, overrides, breaks: s.breaks || [], people: s.people || [] };
     }
     if (role !== 'admin') throw new Stop(403, 'Sign in as admin to make changes.');
     if (action === 'save' && Object.hasOwn(saves, body.kind)) return { row: await saves[body.kind](body.row || {}) };

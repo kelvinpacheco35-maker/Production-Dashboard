@@ -83,6 +83,22 @@ export function findPerson(name, employees) {
   while (e?.same_as && hops++ < 5) e = employees.get(personKey(e.same_as)) || e;
   return e || null;
 }
+// Shifts assigned in the reconciliation app's Manage users, added to the names on the sheets. A shift or a match set
+// here wins. People are found by their name, then by any other name typed on sheets saved from their login.
+export function withAppShifts(employees, people) {
+  const out = new Map(employees), own = new Map(), typed = new Map();
+  for (const p of people || []) {
+    own.set(personKey(p.name), own.has(personKey(p.name)) && own.get(personKey(p.name)) !== +p.shift ? null : +p.shift);
+    for (const n of p.names || []) { const k = personKey(n); typed.set(k, typed.has(k) && typed.get(k) !== +p.shift ? null : +p.shift); }
+  }
+  for (const k of new Set([...own.keys(), ...typed.keys()])) {
+    const shift = own.has(k) ? own.get(k) : typed.get(k), e = out.get(k);
+    if (!shift || e?.shift || e?.same_as) continue;
+    const name = (people.find(p => personKey(p.name) === k) || {}).name || people.flatMap(p => p.names || []).find(n => personKey(n) === k);
+    out.set(k, { name_key: k, name, same_as: null, verified: false, ...e, shift, app: true });
+  }
+  return out;
+}
 export function placeSheet(sheet, times, employees, override) {
   const known = times.map(x => x.t).filter(x => x !== null);
   const mid = known.length ? median(known) : wall(sheet.created_at);

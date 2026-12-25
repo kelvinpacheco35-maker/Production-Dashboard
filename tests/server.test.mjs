@@ -77,3 +77,8 @@ test('breaks are read in full each time; an app without them, or a failed read, 
   w.source.breaks = undefined; w.tick(4); await w.call({ action: 'sync' }, cron); assert.equal((await rows()).length, 1);
   w.source.breaks = []; w.tick(4); await w.call({ action: 'sync' }, cron); assert.equal((await rows()).length, 0, 'a cancelled break disappears');
 });
+
+test('assigned shifts come with the breaks, and nothing else about the accounts', async () => {
+  const cron = { 'x-cron-key': 'cron-secret' }, w = world(); w.source.breaks = []; w.source.people = [{ id: 'secret-id', username: 'ann1', name: 'Ann', shift: 2, names: ['Ann', 'Anne'] }];
+  await w.call({ action: 'sync' }, cron); assert.deepEqual((await w.call({ action: 'data', ...range }, await view(w))).body.people, [{ name: 'Ann', shift: 2, names: ['Ann', 'Anne'] }]);
+});

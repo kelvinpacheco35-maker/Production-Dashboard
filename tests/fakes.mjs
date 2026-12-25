@@ -25,7 +25,7 @@ export function fakeSource(sheets, { pin = '123456' } = {}) {
     if (!tokens.has(tok)) return reply({ error: 'Your session expired.' }, 401);
     if (action === 'list') return reply({ sheets: f.sheets.map(({ incoming, finished, created_at, headcount, ...r }) => r) });
     if (action === 'get') { const s = f.sheets.find(x => x.id === payload.id); return s ? reply({ sheet: { ...s, notes: 'private note' } }) : reply({ error: 'Sheet not found.' }, 404); }
-    if (action === 'plan_list' && payload.breaks === true) return f.breaks ? reply({ now: '', breaks: f.breaks }) : reply({ runs: [] });
+    if (action === 'plan_list' && payload.breaks === true) return f.breaks ? reply({ now: '', breaks: f.breaks, ...(payload.people === true && f.people ? { people: f.people } : {}) }) : reply({ runs: [] });
     return reply({ error: 'WRITE ATTEMPTED' }, 500);
   };
   return Object.assign(f, { calls, tokens, sheets, clock: () => Date.now() });
