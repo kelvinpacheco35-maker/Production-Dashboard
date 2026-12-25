@@ -82,3 +82,11 @@ test('assigned shifts come with the breaks, and nothing else about the accounts'
   const cron = { 'x-cron-key': 'cron-secret' }, w = world(); w.source.breaks = []; w.source.people = [{ id: 'secret-id', username: 'ann1', name: 'Ann', shift: 2, names: ['Ann', 'Anne'] }];
   await w.call({ action: 'sync' }, cron); assert.deepEqual((await w.call({ action: 'data', ...range }, await view(w))).body.people, [{ name: 'Ann', shift: 2, names: ['Ann', 'Anne'] }]);
 });
+
+test('a pallet handed off to another run counts once, for the operator who finishes it', async () => {
+  const cron = { 'x-cron-key': 'cron-secret' }, w = world(), s = w.source.sheets[0], pal = n => ({ id: 'p' + n, item_code: 'A', pallet_id: 'P' + n, lot_number: 'L', cases_received: 40 });
+  s.incoming = [pal(1), pal(2), pal(3)]; s.finished = [{ pallet_id: 'F1', full_cases: 40, completion_time: '08:00:00' }, { pallet_id: 'F3', full_cases: 40, completion_time: '09:00:00' }];
+  s.handoff = { rows: { p2: { given: true, to: null, from: null }, p3: { given: false, to: null, from: { id: 'z', run: 1 } } } };
+  await w.call({ action: 'sync' }, cron); const got = w.store.sheetsMap.get(s.id);
+  assert.deepEqual(got.incoming.map(i => i.pallet_id), ['P1', 'P3']); assert.equal(got.finished[1].pallet_id, 'F3'); assert.equal('handoff' in got, false);
+});

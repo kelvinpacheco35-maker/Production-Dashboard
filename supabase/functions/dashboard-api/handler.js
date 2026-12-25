@@ -71,7 +71,8 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
     id: s.id, press: s.press, customer: s.customer, po: s.po, run_number: s.run_number, hpp_date: s.hpp_date, employee: s.employee,
     headcount: s.headcount, units_per_case: s.units_per_case, measurement_mode: s.measurement_mode, status: s.status, review_state: s.review_state,
     void_state: s.void_state, facility: s.facility, created_at: s.created_at, updated_at: s.updated_at, submitted_at: s.submitted_at, revision: s.revision,
-    incoming: (s.incoming || []).map(i => ({ item_code: i.item_code, pallet_id: i.pallet_id, lot_number: i.lot_number, cases_received: i.cases_received })),
+    // A pallet handed off to another run is on both sheets; it counts for the operator who finishes it.
+    incoming: (s.incoming || []).filter(i => !s.handoff?.rows?.[i.id]?.given).map(i => ({ item_code: i.item_code, pallet_id: i.pallet_id, lot_number: i.lot_number, cases_received: i.cases_received })),
     finished: (s.finished || []).map(f => ({ pallet_id: f.pallet_id, full_cases: f.full_cases, completion_time: f.completion_time })),
   });
   async function sync() {

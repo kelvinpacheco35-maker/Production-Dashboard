@@ -9,7 +9,7 @@ Live view of the four presses, built from the incoming pallets on the Product Re
 This repository is public so the site can be hosted. Never commit passwords, customer data or employee names.
 
 ## How the numbers work
-- **Pounds**: incoming cases × lbs per case, or units × lbs per unit. Sheets kept in pounds are used as they are.
+- **Pounds**: incoming cases × lbs per case, or units × lbs per unit. Sheets kept in pounds are used as they are. A pallet handed off to another run counts once, for the operator who finishes it.
 - **Shifts**: 1st 6:00 AM–2:30 PM, 2nd 2:00–10:30 PM, 3rd 10:00 PM–6:30 AM. The operator's assigned shift decides, including in the overlaps. It comes from Manage users in the reconciliation app, unless one is set on the Employees tab here. If the sheet is more than 90 minutes outside that shift, the clock decides and the sheet is marked.
 - **Hours**: first sheet opened to last completed pallet. Breaks and lunch recorded in the reconciliation app are deducted: each press can record one 15-minute break and one 30-minute lunch per shift, and each is deducted with a 3-minute allowance. Hours with a recorded break are marked on the chart. Shifts before December 28, 2026 have none recorded, so nothing is deducted there.
 - **Efficiency**: target press hours ÷ hours run, where target press hours = pounds ÷ (lbs per cycle × cycles per hour), summed over products.
