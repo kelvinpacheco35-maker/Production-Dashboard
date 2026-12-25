@@ -147,7 +147,7 @@ function runName(r) {
   const same = r.customer && name.toLowerCase().startsWith(r.customer.toLowerCase().split(' ')[0]);
   return `${name}, ${same || !r.customer ? '' : r.customer + ' '}PO ${r.po || 'missing'}`;
 }
-const runTotal = r => (r.mode === 'Pounds' || !r.lbsMissing ? `${n0(r.lbs)} lb` : `${n0(r.qty)} cases`);
+const runTotal = r => (r.mode === 'Pounds' || !r.lbsMissing ? `${n0(r.lbs)} lb` : `${n0(r.qty)} ${M.unitWord(r.mode)}`);
 function press(r, now, top) {
   const L = r.latest, prod = L && M.findProduct(L.item, S.data.products);
   const job = L ? `<b>${esc(prod?.description || L.item || 'No item yet')}</b> ${[L.customer, L.po && `PO ${L.po}`, L.person?.name || L.employee, L.headcount ? `crew of ${L.headcount}` : 'no headcount'].filter(Boolean).map(esc).join(', ')}` : '';
@@ -159,7 +159,7 @@ function press(r, now, top) {
   const total = r.pounds ? n0(r.pounds) + (r.lbsMissing ? '+' : '') : none;
   const kp = k('Lbs per hour', r.lbsPerHour ? n0(r.lbsPerHour) + (r.lbsMissing ? '+' : '') : none, r.targetLbsPerHour ? `Target ${n0(r.targetLbsPerHour)}` : noTarget)
     + k('Cycles per hour (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : noTarget)
-    + k('Total pounds', total, r.cases ? `${n0(r.cases)} cases, ${r.pallets} pallets` : `${r.pallets} pallets`)
+    + k('Total pounds', total, [r.cases && `${n0(r.cases)} cases`, r.units && `${n0(r.units)} units`, `${r.pallets} pallets`].filter(Boolean).join(', '))
     + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? (partial ? `From ${pct0(r.coverage)} of pallets` : 'Target 100%') : noTarget)
     + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
   const tip = x => `${runName(x)}: ${x.pallets} pallets, ${runTotal(x)}, ${M.clock(x.first)} to ${M.clock(x.last)}`;
@@ -178,7 +178,7 @@ function press(r, now, top) {
   }).join('');
   const row = (label, cls, f) => `<div class="r l ${cls}">${label}</div>` + r.buckets.map(b => `<div class="r ${cls}${b.now ? ' now' : ''}">${f(b)}</div>`).join('');
   const dash = b => (b.pallets ? none : '');
-  const pounds = b => { const h = (b.b - b.a) / 60; return !b.pallets ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} cs` : none; };
+  const pounds = b => { const h = (b.b - b.a) / 60; return !b.pallets ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} ${b.modes.size === 1 && b.modes.has('Units') ? 'un' : b.modes.has('Units') ? 'qty' : 'cs'}` : none; };
   const chart = `<div class="chart" style="--at:${(1 / top) * 100}%" role="group" aria-label="Efficiency hour by hour"><div class="cap">Efficiency<i style="bottom:${(1 / top) * 100}%">100%</i></div>${cols}`
     + row('Hour', 'h', hourName) + row('Lbs/hr', 'e', pounds)
     + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
@@ -202,8 +202,8 @@ function products(main) {
   const need = rows.filter(r => r.miss.length).length;
   main.innerHTML = `<h2>Master data</h2><p class="lead">Every item code found on the last 45 days of sheets, busiest first. Yellow boxes are what the dashboard still needs. If a code is a typo of another one, put the right code under Same as.</p>
    <div class="tools">${adminBar()}<input id="q" type="search" placeholder="Search item, product or customer" value="${esc(S.filter.q)}" size="30"><label><input type="checkbox" id="need" ${S.filter.need ? 'checked' : ''}> Only items that need data (${need})</label><span class="grow"></span>${S.admin ? '<button id="add">Add a product</button>' : ''}</div>
-   <div class="wrap ${S.admin ? 'can' : ''}"><table><thead><tr><th colspan="6"></th><th colspan="4" class="g">425L, presses 1 and 4</th><th colspan="3" class="g">350L, presses 2 and 3</th><th colspan="2" class="g"></th></tr>
-   <tr><th>Item code</th><th>Product name</th><th>Customer</th><th class="n">Pallets</th><th>Presses</th><th class="n">Lbs per case</th><th class="n g">Cycles/hr</th><th class="n">Press 4 cycles/hr</th><th class="n">Lbs/cycle</th><th class="n">Labor</th><th class="n g">Cycles/hr</th><th class="n">Lbs/cycle</th><th class="n">Labor</th><th class="g">Same as</th><th>Status</th></tr></thead><tbody></tbody></table></div>`;
+   <div class="wrap ${S.admin ? 'can' : ''}"><table><thead><tr><th colspan="7"></th><th colspan="4" class="g">425L, presses 1 and 4</th><th colspan="3" class="g">350L, presses 2 and 3</th><th colspan="2" class="g"></th></tr>
+   <tr><th>Item code</th><th>Product name</th><th>Customer</th><th class="n">Pallets</th><th>Presses</th><th class="n">Lbs per case</th><th class="n">Lbs per unit</th><th class="n g">Cycles/hr</th><th class="n">Press 4 cycles/hr</th><th class="n">Lbs/cycle</th><th class="n">Labor</th><th class="n g">Cycles/hr</th><th class="n">Lbs/cycle</th><th class="n">Labor</th><th class="g">Same as</th><th>Status</th></tr></thead><tbody></tbody></table></div>`;
   wireAdmin(main);
   const body = main.querySelector('tbody'), ro = S.admin ? '' : 'readonly tabindex="-1"';
   const cell = (r, k, cls, want, off, g) => `<td class="${want ? 'want' : off ? 'off' : ''}${g ? ' g' : ''}"><input class="${cls}" data-k="${k}" ${cls === 'num' ? 'inputmode="decimal"' : ''} value="${esc(r.p[k] ?? '')}" aria-label="${esc(r.code + ' ' + k.replace(/_/g, ' '))}" ${ro}></td>`;
@@ -211,7 +211,7 @@ function products(main) {
     const has = v => [...(r.u?.presses || [])].some(n => n && M.PRESSES[n - 1].vessel === v), w = t => r.miss.includes(t), alias = !!r.p.same_as;
     const cust = r.p.customer || (r.u ? [...r.u.customers].sort((a, b) => b[1] - a[1])[0][0] : '');
     return `<tr data-code="${esc(r.code)}"><td><b title="${esc(r.code)}">${esc(r.code.length > 22 ? r.code.slice(0, 21) + '…' : r.code)}</b></td>${cell(r, 'description', 'txt')}<td><input class="txt" data-k="customer" value="${esc(cust)}" aria-label="${esc(r.code)} customer" ${ro}></td>
-     <td class="n">${r.u?.pallets || 0}</td><td>${[...(r.u?.presses || [])].filter(Boolean).sort().join(', ')}</td>${cell(r, 'lbs_per_case', 'num', w('lbs per case'), alias || (r.u && !r.u.modes.has('Cases')))}
+     <td class="n">${r.u?.pallets || 0}</td><td>${[...(r.u?.presses || [])].filter(Boolean).sort().join(', ')}</td>${cell(r, 'lbs_per_case', 'num', w('lbs per case'), alias || (r.u && !r.u.modes.has('Cases')))}${cell(r, 'lbs_per_unit', 'num', w('lbs per unit'), alias || (r.u && !r.u.modes.has('Units')))}
      ${cell(r, 'cph_425', 'num', w('cycles/hr 425L'), !has(425), 1)}${cell(r, 'cph_press4', 'num', false, true)}${cell(r, 'fill_425', 'num', w('lbs/cycle 425L'), !has(425))}${cell(r, 'labor_425', 'num', w('labor 425L'), !has(425))}
      ${cell(r, 'cph_350', 'num', w('cycles/hr 350L'), !has(350), 1)}${cell(r, 'fill_350', 'num', w('lbs/cycle 350L'), !has(350))}${cell(r, 'labor_350', 'num', w('labor 350L'), !has(350))}
      ${cell(r, 'same_as', 'num', false, false, 1)}<td>${alias ? `<span class="tag">Uses ${esc(r.p.same_as)}</span>` : r.miss.length ? `<span class="tag w">Needs ${r.miss.length}</span>` : '<span class="tag k">Ready</span>'}</td></tr>`;
@@ -219,7 +219,7 @@ function products(main) {
   const list = () => {
     const q = S.filter.q.toLowerCase();
     const seen = rows.filter(r => (!S.filter.need || r.miss.length) && (!q || [r.code, r.p.description, r.p.customer, ...(r.u?.customers.keys() || [])].some(x => String(x || '').toLowerCase().includes(q))));
-    body.innerHTML = seen.map(draw).join('') || '<tr><td colspan="15">Nothing matches.</td></tr>';
+    body.innerHTML = seen.map(draw).join('') || '<tr><td colspan="16">Nothing matches.</td></tr>';
   };
   list();
   main.querySelector('#q').oninput = e => { S.filter.q = e.target.value; list(); };
@@ -270,7 +270,7 @@ function people(main) {
 }
 
 // ---------- data check ----------
-const FLAGS = { ampm: 'AM/PM corrected', doubt: 'Time looks wrong', missing: 'Completion time missing', unassigned: 'Operator has no shift', outside: 'Worked outside assigned shift', headcount: 'No headcount', press: 'No press', lbs: 'No lbs per case', targets: 'No targets' };
+const FLAGS = { ampm: 'AM/PM corrected', doubt: 'Time looks wrong', missing: 'Completion time missing', unassigned: 'Operator has no shift', outside: 'Worked outside assigned shift', headcount: 'No headcount', press: 'No press', lbs: 'No lbs per case or unit', targets: 'No targets' };
 function check(main) {
   main.className = 'page';
   const D = S.data, all = D.built.info.filter(r => r.sheet.created_at).sort((a, b) => Date.parse(b.sheet.created_at) - Date.parse(a.sheet.created_at));
@@ -281,7 +281,7 @@ function check(main) {
    <p style="margin-bottom:10px">${Object.entries(count).sort((a, b) => b[1] - a[1]).map(([f, n]) => `<span class="tag ${['lbs', 'targets'].includes(f) ? '' : 'w'}">${FLAGS[f]}: ${n}</span>`).join('')}</p>
    <div class="wrap ${S.admin ? 'can' : ''}"><table><thead><tr><th></th><th>Counted in</th><th>Press</th><th>Customer</th><th>PO</th><th>Item</th><th>Operator</th><th class="n">Crew</th><th class="n">Pallets</th><th class="n">Quantity</th><th class="n">Pounds</th><th>First to last pallet</th><th>Status</th><th>To look at</th><th>Move to shift</th><th>Leave out</th></tr></thead><tbody>${rows.map(r => {
     const s = r.sheet, o = D.overrides.get(s.id), open = S.open.has(s.id);
-    return `<tr data-id="${s.id}" class="${r.excluded ? 'out' : ''}"><td><button data-open aria-expanded="${open}" aria-label="Show pallets">${open ? '−' : '+'}</button></td><td>${longDate(r.date)}, ${M.SHIFTS[r.shift].name}</td><td>${s.press ?? ''}</td><td>${esc(s.customer)}</td><td>${esc(s.po)}${s.run_number ? ` run ${s.run_number}` : ''}</td><td title="${esc(s.incoming?.[0]?.item_code)}">${esc(String(s.incoming?.[0]?.item_code || '').slice(0, 14))}</td><td>${esc(s.employee)}</td><td class="n">${s.headcount || ''}</td><td class="n">${r.pallets}${r.waiting ? ` (+${r.waiting} open)` : ''}</td><td class="n">${n0(r.qty)} ${s.measurement_mode === 'Pounds' ? 'lb' : 'cs'}</td><td class="n">${r.lbsMissing ? '–' : n0(r.lbs)}</td>
+    return `<tr data-id="${s.id}" class="${r.excluded ? 'out' : ''}"><td><button data-open aria-expanded="${open}" aria-label="Show pallets">${open ? '−' : '+'}</button></td><td>${longDate(r.date)}, ${M.SHIFTS[r.shift].name}</td><td>${s.press ?? ''}</td><td>${esc(s.customer)}</td><td>${esc(s.po)}${s.run_number ? ` run ${s.run_number}` : ''}</td><td title="${esc(s.incoming?.[0]?.item_code)}">${esc(String(s.incoming?.[0]?.item_code || '').slice(0, 14))}</td><td>${esc(s.employee)}</td><td class="n">${s.headcount || ''}</td><td class="n">${r.pallets}${r.waiting ? ` (+${r.waiting} open)` : ''}</td><td class="n">${n0(r.qty)} ${({ cases: 'cs' })[M.unitWord(s.measurement_mode)] || M.unitWord(s.measurement_mode)}</td><td class="n">${r.lbsMissing ? '–' : n0(r.lbs)}</td>
     <td>${Number.isFinite(r.first) && Number.isFinite(r.last) ? `${M.clock(r.first)} to ${M.clock(r.last)}` : ''}</td><td>${s.status === 'Draft' ? 'Open' : 'Submitted'}</td><td class="fl">${[...r.flags].filter(f => !['lbs', 'targets'].includes(f)).map(f => `<span class="tag w">${FLAGS[f]}</span>`).join('')}</td>
     <td>${shiftSelect(o?.shift, `data-k="shift" aria-label="Move to shift" ${S.admin ? '' : 'disabled'}`, 'Auto')}</td><td><input type="checkbox" data-k="excluded" style="width:18px" aria-label="Leave out" ${o?.excluded ? 'checked' : ''} ${S.admin ? '' : 'disabled'}></td></tr>${open ? detail(s) : ''}`;
   }).join('') || '<tr><td colspan="16">No sheets in this period.</td></tr>'}</tbody></table></div>`;
@@ -306,7 +306,7 @@ function detail(s) {
 function csv() {
   const q = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['Production date', 'Shift', 'Press', 'Customer', 'PO', 'Run', 'Operator', 'Headcount', 'Item code', 'Product', 'Incoming pallet', 'Completed', 'Quantity', 'Unit', 'Pounds', 'Target cycles/hr', 'Target lbs/cycle', 'Target labor', 'Note']];
-  for (const p of [...S.data.built.pallets].sort((a, b) => a.t - b.t)) rows.push([p.date, p.shift, p.press, p.sheet.customer, p.sheet.po, p.sheet.run_number, p.person?.name || p.sheet.employee, p.heads, p.item, p.product?.description, p.pallet, `${M.wallToDate(p.t)} ${M.clock(p.t)}`, p.qty, p.mode === 'Pounds' ? 'lb' : 'cases', p.lbs, p.cph, p.fill, p.labor, p.flag ? FLAGS[p.flag] : '']);
+  for (const p of [...S.data.built.pallets].sort((a, b) => a.t - b.t)) rows.push([p.date, p.shift, p.press, p.sheet.customer, p.sheet.po, p.sheet.run_number, p.person?.name || p.sheet.employee, p.heads, p.item, p.product?.description, p.pallet, `${M.wallToDate(p.t)} ${M.clock(p.t)}`, p.qty, M.unitWord(p.mode), p.lbs, p.cph, p.fill, p.labor, p.flag ? FLAGS[p.flag] : '']);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
   a.download = `pallets-last-${S.days}-days.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

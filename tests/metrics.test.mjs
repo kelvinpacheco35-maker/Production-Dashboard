@@ -100,3 +100,10 @@ test('runs: the colored parts of a bar add up to the hour, and a mixed PO is one
   const j = run([sheet({ po: '9', created_at: at(D, '06:00'), submitted_at: at(D, '07:00'), times: ['06:10', '06:20', '06:30', '06:40'], items: ['J1', 'J2', 'J3', 'J4'] })]);
   assert.equal(j.runs.length, 1); assert.equal(j.runs[0].items, 4);
 });
+
+test('sheets counted by the unit use lbs per unit, never lbs per case', () => {
+  const go = p => { const s = sheet({ measurement_mode: 'Units', created_at: at(D, '06:00'), submitted_at: at(D, '07:10'), times: ['07:00'], q: [400] }); const b = M.buildPallets([s], M.toMap([{ item_code: 'A1', cph_350: 8, fill_350: 500, labor_350: 4, ...p }], x => x.item_code), new Map()); return M.pressShift(b, 3, D, 1); };
+  const r = go({ lbs_per_case: 25, lbs_per_unit: 0.75 }); near(r.pounds, 300); assert.equal(r.units, 400); assert.equal(r.cases, 0);
+  const none = go({ lbs_per_case: 25 }); assert.equal(none.pounds, 0); assert.equal(none.lbsMissing, 400); assert.ok([...none.needs.values()][0].has('lbs per unit'));
+  const use = { modes: new Set(['Units']), presses: new Set() }; assert.deepEqual(M.productMissing({}, use), ['lbs per unit']); assert.deepEqual(M.productMissing({ lbs_per_unit: 1 }, use), []);
+});

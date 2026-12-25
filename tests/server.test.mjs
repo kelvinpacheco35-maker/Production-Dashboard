@@ -19,10 +19,10 @@ test('guessing is cut off after 10 tries', async () => {
   assert.equal((await w.call({ action: 'unlock', passcode: 'view-pass' }, { 'cf-connecting-ip': '2.2.2.2' })).status, 200);
 });
 test('viewers cannot change anything, admins can', async () => {
-  const w = world(), row = { item_code: ' a1 ', lbs_per_case: '34.5' };
+  const w = world(), row = { item_code: ' a1 ', lbs_per_case: '34.5', lbs_per_unit: '0.75' };
   assert.equal((await w.call({ action: 'save', kind: 'product', row }, await view(w))).status, 403);
   assert.equal((await w.call({ action: 'sync' }, await view(w))).status, 403);
-  const r = await w.call({ action: 'save', kind: 'product', row }, await admin(w)); assert.equal(r.body.row.item_code, 'A1'); assert.equal(r.body.row.lbs_per_case, 34.5);
+  const r = await w.call({ action: 'save', kind: 'product', row }, await admin(w)); assert.equal(r.body.row.item_code, 'A1'); assert.equal(r.body.row.lbs_per_case, 34.5); assert.equal(r.body.row.lbs_per_unit, 0.75);
   assert.equal((await w.call({ action: 'save', kind: 'constructor', row }, await admin(w))).status, 400);
 });
 test('bad entries are refused', async () => {

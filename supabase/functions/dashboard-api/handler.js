@@ -135,7 +135,7 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
   const saves = {
     async product(p) {
       const item_code = itemKey(p.item_code); if (!item_code || item_code.length > 200) throw new Stop(400, 'Enter an item code.');
-      const row = { item_code, description: text(p.description), customer: text(p.customer), notes: text(p.notes, 500), lbs_per_case: number(p.lbs_per_case, 'Lbs per case') };
+      const row = { item_code, description: text(p.description), customer: text(p.customer), notes: text(p.notes, 500), lbs_per_case: number(p.lbs_per_case, 'Lbs per case'), lbs_per_unit: number(p.lbs_per_unit, 'Lbs per unit') };
       for (const v of [425, 350]) { row[`cph_${v}`] = number(p[`cph_${v}`], 'Cycles per hour'); row[`fill_${v}`] = number(p[`fill_${v}`], 'Lbs per cycle'); row[`labor_${v}`] = number(p[`labor_${v}`], 'Labor'); }
       row.cph_press4 = number(p.cph_press4, 'Press 4 cycles per hour');
       row.same_as = checkLink(await store.all('products'), 'item_code', item_code, itemKey(p.same_as) || null, 'product');

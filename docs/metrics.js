@@ -32,6 +32,8 @@ export function clock(w) {
 export const itemKey = s => String(s ?? '').toUpperCase().replace(/\s+/g, '');
 export const personKey = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 const num = x => (x === null || x === undefined || x === '' || Number.isNaN(+x) ? null : +x);
+// How a sheet counts: 'lb', 'units' or 'cases' (older sheets without a mode are cases).
+export const unitWord = mode => (mode === 'Pounds' ? 'lb' : mode === 'Units' ? 'units' : 'cases');
 const pos = x => { const n = num(x); return n !== null && n > 0 ? n : null; };
 
 // ---------- 1. When was each pallet completed? ----------
@@ -127,7 +129,7 @@ export function buildPallets(sheets, products, employees, overrides = new Map())
       if (t === null || q === null) { rec.waiting++; return; } // still on the press
       if (flag) rec.flags.add(flag);
       const product = findProduct(inc.item_code, products), tg = targetsFor(product, s.press);
-      const per = s.measurement_mode === 'Pounds' ? 1 : pos(product?.lbs_per_case);
+      const per = s.measurement_mode === 'Pounds' ? 1 : pos(s.measurement_mode === 'Units' ? product?.lbs_per_unit : product?.lbs_per_case);
       const lbs = per === null ? null : q * per;
       if (lbs === null) { rec.flags.add('lbs'); rec.lbsMissing = true; }
       if (!tg.cph || !tg.fill) rec.flags.add('targets');
@@ -171,7 +173,7 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
   const list = pallets.filter(p => p.press === press && p.date === date && p.shift === shift).sort((a, b) => a.t - b.t);
   const mine = info.filter(r => r.sheet.press === press && r.date === date && r.shift === shift && !r.excluded);
   const out = {
-    press, vessel: PRESSES[press - 1].vessel, date, shift, pallets: list.length, cases: 0, pounds: 0, lbsMissing: 0,
+    press, vessel: PRESSES[press - 1].vessel, date, shift, pallets: list.length, cases: 0, units: 0, pounds: 0, lbsMissing: 0,
     start: null, end: null, hours: 0, lbsPerHour: null, cyclesPerHour: null, efficiency: null, laborPct: null,
     targetLbsPerHour: null, targetCyclesPerHour: null, targetPounds: null, laborEstimated: false, coverage: null,
     flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B, runs: [],
@@ -195,12 +197,12 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
   let prev = start, tgtH = 0, covH = 0, covLb = 0, cycles = 0, tgtLab = 0, actLab = 0;
   for (const p of list) {
     const h = Math.max(0, p.t - prev) / 60; prev = Math.max(prev, p.t);
-    if (p.mode !== 'Pounds') out.cases += p.qty;
-    if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, 'lbs per case'); } else out.pounds += p.lbs;
+    if (p.mode === 'Units') out.units += p.qty; else if (p.mode !== 'Pounds') out.cases += p.qty;
+    if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, p.mode === 'Units' ? 'lbs per unit' : 'lbs per case'); } else out.pounds += p.lbs;
     const b = out.buckets.find(x => p.t < x.b) || out.buckets.at(-1);
     if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0 });
     const part = b.parts.get(p.run);
-    b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.qty += p.qty;
+    b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.modes.add(p.mode); b.qty += p.qty;
     if (p.lbs !== null && p.cph && p.fill) {
       const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
       tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
@@ -248,7 +250,7 @@ export function makeBuckets(A, B) {
   const list = [];
   for (let a = A; a < B; a += 60) {
     const b = Math.min(a + 60, B);
-    list.push({ a, b, parts: new Map(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+    list.push({ a, b, parts: new Map(), modes: new Set(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
   }
   return list;
 }
@@ -287,6 +289,7 @@ export function productMissing(p, use) {
   const miss = [], v = new Set([...(use?.presses || [])].filter(Boolean).map(n => PRESSES[n - 1].vessel));
   if (p?.same_as) return miss;
   if (use?.modes.has('Cases') && !pos(p?.lbs_per_case)) miss.push('lbs per case');
+  if (use?.modes.has('Units') && !pos(p?.lbs_per_unit)) miss.push('lbs per unit');
   for (const x of [425, 350]) if (v.has(x)) {
     const only4 = x === 425 && ![...use.presses].includes(1);
     if (!pos(p?.[`cph_${x}`]) && !(only4 && pos(p?.cph_press4))) miss.push(`cycles/hr ${x}L`);
