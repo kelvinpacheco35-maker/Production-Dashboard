@@ -42,7 +42,7 @@ async function load(range) {
         raw: d, status: d.status, sheets: d.sheets,
         products: M.toMap(d.products, p => p.item_code), employees: M.toMap(d.employees, e => e.name_key), overrides: M.toMap(d.overrides, o => o.sheet_id),
       };
-      x.built = M.buildPallets(x.sheets, x.products, x.employees, x.overrides);
+      x.built = { ...M.buildPallets(x.sheets, x.products, x.employees, x.overrides), breaks: d.breaks || [] };
 
       S.data = range ? { ...x, forRange: true } : x;
       return true;
@@ -164,8 +164,9 @@ function press(r, now, top) {
     + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
   const tip = x => `${runName(x)}: ${x.pallets} pallets, ${runTotal(x)}, ${M.clock(x.first)} to ${M.clock(x.last)}`;
   const legend = `<ul class="runs" aria-label="Runs this shift">${r.runs.slice(0, COLORS.length).map(x => `<li title="${esc(tip(x))}"><i style="background:${colorOf(x.index)}"></i>${esc(runName(x))} <b>${runTotal(x)}</b></li>`).join('')}${r.runs.length > COLORS.length ? `<li title="${esc(r.runs.slice(COLORS.length).map(tip).join('\n'))}"><i style="background:${REST}"></i>${r.runs.length - COLORS.length} more runs</li>` : ''}</ul>`;
+  const pause = b => (b.breaks.length ? `<span class="pause" title="${esc(r.breaks.filter(x => x.a < b.b && x.b > b.a).map(x => `${x.kind === 'Lunch' ? 'Lunch' : 'Break'} ${M.clock(x.a)} to ${M.clock(x.b)}, not counted`).join('\n'))}">${b.breaks.join('<br>')}</span>` : '');
   const cols = r.buckets.map(b => {
-    if (!b.pallets) return '<div class="col"></div>';
+    if (!b.pallets) return `<div class="col">${pause(b)}</div>`;
     let y = 0; const parts = [...b.parts.values()].sort((a, c) => a.run - c.run);
     const seg = (x, size, open) => {
       const from = y; y = Math.min(y + size, top); const h = y - from; if (h <= 0) return '';
@@ -173,18 +174,18 @@ function press(r, now, top) {
     };
     const lacking = parts.filter(x => x.noTarget);
     const bars = parts.filter(x => x.tgtH).map(x => seg(x, x.efficiency)).join('') + lacking.map(x => seg(x, NO_TARGET / lacking.length, true)).join('');
-    const label = b.efficiency ? (b.now ? '' : mark(b.efficiency)) + pct0(b.efficiency) : b.known ? `${pct0(b.known)}+` : '<small>No target</small>';
-    return `<div class="col">${bars}<span class="val" style="bottom:${Math.min(y / top, .9) * 100}%">${label}</span></div>`;
+    const label = b.efficiency ? (b.now ? '' : mark(b.efficiency)) + pct0(b.efficiency) : b.known ? `${pct0(b.known)}+` : b.hours > 0 ? '<small>No target</small>' : '';
+    return `<div class="col">${pause(b)}${bars}<span class="val" style="bottom:${Math.min(y / top, .9) * 100}%">${label}</span></div>`;
   }).join('');
   const row = (label, cls, f) => `<div class="r l ${cls}">${label}</div>` + r.buckets.map(b => `<div class="r ${cls}${b.now ? ' now' : ''}">${f(b)}</div>`).join('');
   const dash = b => (b.pallets ? none : '');
-  const pounds = b => { const h = (b.b - b.a) / 60; return !b.pallets ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} ${b.modes.size === 1 && b.modes.has('Units') ? 'un' : b.modes.has('Units') ? 'qty' : 'cs'}` : none; };
+  const pounds = b => { const h = b.hours; return !b.pallets || !(h > 0) ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} ${b.modes.size === 1 && b.modes.has('Units') ? 'un' : b.modes.has('Units') ? 'qty' : 'cs'}` : none; };
   const chart = `<div class="chart" style="--at:${(1 / top) * 100}%" role="group" aria-label="Efficiency hour by hour"><div class="cap">Efficiency<i style="bottom:${(1 / top) * 100}%">100%</i></div>${cols}`
     + row('Hour', 'h', hourName) + row('Lbs/hr', 'e', pounds)
     + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
-  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
+  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? `, less ${Math.round(r.breakHours * 60)} min breaks` : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
 }
 
 // ---------- master data ----------

@@ -52,6 +52,7 @@ nav button[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 .chart{flex:1;min-height:0;display:grid;grid-template-columns:74px repeat(9,1fr);grid-template-rows:minmax(80px,1fr) repeat(4,auto);margin-top:6px}
 .chart .cap{position:relative;display:flex;align-items:flex-end;font-size:13px;font-weight:600;color:var(--soft);padding-bottom:4px;line-height:1.25}
 .col{position:relative;border-bottom:1px solid #b5b9be}
+.pause{position:absolute;inset:0;background:rgba(251,179,21,.13);text-align:center;font-size:12px;font-weight:600;line-height:1.25;color:#6b4b00;padding-top:2px}
 .seg{position:absolute;left:50%;width:min(46px,58%);transform:translateX(-50%);background:var(--c);border-radius:3px 3px 0 0}
 .seg.now{opacity:.55}
 .seg.open{background:repeating-linear-gradient(135deg,var(--c) 0 3px,#fff 3px 8px);border:1.5px solid var(--c)}

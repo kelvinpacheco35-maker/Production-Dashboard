@@ -43,9 +43,9 @@ test('sync only reads, fetches only what changed, and drops voided sheets', asyn
   assert.equal((await w.call({ action: 'sync' }, { 'x-cron-key': 'bad' })).status, 403);
   assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); w.tick(15);
   w.source.calls.length = 0; w.source.sheets[0].updated_at = '2026-12-22T17:59:00Z'; w.source.sheets.push(mk(3));
-  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); assert.deepEqual(w.source.calls, ['list', 'get', 'get'], 'reuses its sign-in');
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); assert.deepEqual(w.source.calls, ['list', 'get', 'get', 'plan_list'], 'reuses its sign-in');
   w.tick(15); w.source.sheets.splice(1, 1); await w.call({ action: 'sync' }, cron); assert.equal(w.store.sheetsMap.size, 2);
-  assert.ok(w.source.calls.every(c => ['login', 'list', 'get'].includes(c)));
+  assert.ok(w.source.calls.every(c => ['login', 'list', 'get', 'plan_list'].includes(c)));
   assert.ok(![...w.store.sheetsMap.values()].some(s => 'notes' in s)); assert.equal(w.store.t.employees.get('ann').name, 'Ann');
 });
 test('a long backlog is worked off over several runs', async () => {
@@ -67,4 +67,13 @@ test('if the timer is late the first visitor refreshes the data', async () => {
 });
 test('a failed refresh does not sign the admin out', async () => {
   const w = world(undefined, { ...ENV, SOURCE_PIN: '000000' }); assert.equal((await w.call({ action: 'sync' }, await admin(w))).status, 502);
+});
+
+test('breaks are read in full each time; an app without them, or a failed read, changes nothing', async () => {
+  const cron = { 'x-cron-key': 'cron-secret' }, w = world(), rows = async () => (await w.call({ action: 'data', ...range }, await view(w))).body.breaks;
+  await w.call({ action: 'sync' }, cron); assert.deepEqual(await rows(), []);
+  const b = { id: 'x', press: 2, shift: 1, shift_date: '2026-12-22', kind: 'Lunch', minutes: 30, started_at: '2026-12-22T17:00:00Z', by_name: 'Ann' };
+  w.source.breaks = [b]; w.tick(4); await w.call({ action: 'sync' }, cron); const got = await rows(); assert.equal(got.length, 1); assert.equal(got[0].minutes, 30); assert.equal(got[0].by_name, undefined, 'no names leave the app with it');
+  w.source.breaks = undefined; w.tick(4); await w.call({ action: 'sync' }, cron); assert.equal((await rows()).length, 1);
+  w.source.breaks = []; w.tick(4); await w.call({ action: 'sync' }, cron); assert.equal((await rows()).length, 0, 'a cancelled break disappears');
 });

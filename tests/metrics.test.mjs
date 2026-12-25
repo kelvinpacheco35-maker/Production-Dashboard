@@ -107,3 +107,23 @@ test('sheets counted by the unit use lbs per unit, never lbs per case', () => {
   const none = go({ lbs_per_case: 25 }); assert.equal(none.pounds, 0); assert.equal(none.lbsMissing, 400); assert.ok([...none.needs.values()][0].has('lbs per unit'));
   const use = { modes: new Set(['Units']), presses: new Set() }; assert.deepEqual(M.productMissing({}, use), ['lbs per unit']); assert.deepEqual(M.productMissing({ lbs_per_unit: 1 }, use), []);
 });
+
+test('breaks and lunch come out of the hours, hour by hour and for the shift', () => {
+  const T = ['07:00', '08:00', '09:00', '10:00', '11:00'], q = [160, 160, 160, 120, 80]; // 4,000 lb is one target hour; 9-10 lost 15 minutes and 10-11 lost 30
+  const s = sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '11:05'), times: T, q }), go = breaks => M.pressShift({ ...M.buildPallets([s], products, staff), breaks }, 3, D, 1);
+  const br = (kind, t, minutes, o = {}) => ({ press: 3, shift: 1, shift_date: D, kind, minutes, started_at: at(D, t), ...o });
+  const plain = go([]), r = go([br('Break', '09:15', 15), br('Lunch', '10:10', 30)]);
+  near(plain.hours, 5); near(plain.efficiency, .85); assert.equal(plain.breakHours, 0);
+  near(r.hours, 4.25); near(r.breakHours, .75); near(r.efficiency, 1); near(r.lbsPerHour, 17000 / 4.25); near(r.laborPct, 1);
+  const h9 = r.buckets[4], h8 = r.buckets[3]; assert.equal(M.clock(h9.a), '10:00 AM'); assert.deepEqual(h9.breaks, ['Lunch']); near(h9.hours, .5); near(h8.hours, .75); assert.deepEqual(h8.breaks, ['Break']);
+  near(h9.efficiency, .75 / .5); near(plain.buckets[4].efficiency, .75);
+  // split across two hours, and only what falls inside the press's hours
+  const split = go([br('Break', '09:50', 15)]); near(split.buckets[3].hours, 50 / 60); near(split.buckets[4].hours, 55 / 60); near(split.hours, 4.75);
+  near(go([br('Lunch', '11:30', 30)]).hours, 5); near(go([br('Lunch', '10:50', 30)]).hours, 5 - 10 / 60);
+  // overlapping entries are not deducted twice; other presses, shifts and days do not count
+  near(go([br('Break', '09:15', 15), br('Lunch', '09:20', 30)]).hours, 5 - 35 / 60);
+  near(go([br('Break', '09:15', 15, { press: 2 }), br('Break', '09:15', 15, { shift: 2 }), br('Break', '09:15', 15, { shift_date: '2026-12-21' })]).hours, 5);
+  // the 30-minute slot at the end of the shift can be all lunch
+  const last = M.pressShift({ ...M.buildPallets([sheet({ created_at: at(D, '13:00'), submitted_at: at(D, '14:29'), times: ['13:59', '14:29'] })], products, staff), breaks: [br('Lunch', '14:00', 30)] }, 3, D, 1);
+  assert.ok(last.buckets.every(b => b.efficiency === null || Number.isFinite(b.efficiency))); assert.equal(last.buckets.at(-1).hours, 0);
+});

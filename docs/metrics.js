@@ -167,20 +167,32 @@ export function splitRuns(list) {
 }
 
 // ---------- 5. One press, one shift ----------
-// Hours counted: first sheet opened to last completed pallet. Breaks and lunch are not deducted.
-export function pressShift({ pallets, info }, press, date, shift, now = Infinity) {
+// Hours counted: first sheet opened to last completed pallet, less the breaks and lunch recorded in that time.
+// Breaks and lunch the press recorded for the shift, as [from, to] wall minutes without overlaps.
+export function breakTimes(breaks, press, date, shift) {
+  const rows = (breaks || []).filter(x => +x.press === press && +x.shift === shift && x.shift_date === date)
+    .map(x => { const a = wall(x.started_at); return { kind: x.kind, a, b: a + +x.minutes }; }).filter(x => x.b > x.a).sort((x, y) => x.a - y.a);
+  const spans = [];
+  for (const r of rows) { const last = spans.at(-1); if (last && r.a <= last[1]) last[1] = Math.max(last[1], r.b); else spans.push([r.a, r.b]); }
+  return { rows, spans };
+}
+const onBreak = (spans, a, b) => spans.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
+
+export function pressShift({ pallets, info, breaks }, press, date, shift, now = Infinity) {
   const A = shiftStart(date, shift), B = shiftEnd(date, shift);
+  const { rows, spans } = breakTimes(breaks, press, date, shift), worked = (a, b) => Math.max(0, b - a - onBreak(spans, a, b)) / 60;
   const list = pallets.filter(p => p.press === press && p.date === date && p.shift === shift).sort((a, b) => a.t - b.t);
   const mine = info.filter(r => r.sheet.press === press && r.date === date && r.shift === shift && !r.excluded);
   const out = {
     press, vessel: PRESSES[press - 1].vessel, date, shift, pallets: list.length, cases: 0, units: 0, pounds: 0, lbsMissing: 0,
     start: null, end: null, hours: 0, lbsPerHour: null, cyclesPerHour: null, efficiency: null, laborPct: null,
     targetLbsPerHour: null, targetCyclesPerHour: null, targetPounds: null, laborEstimated: false, coverage: null,
-    flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B, runs: [],
+    flags: new Set(), needs: new Map(), buckets: makeBuckets(A, B), latest: null, over: now >= B, runs: [], breaks: rows, breakHours: 0,
   };
   const open = mine.filter(r => r.sheet.status === 'Draft').sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   const newest = open || [...mine].sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: newest.sheet.incoming?.at(-1)?.item_code, open: newest === open, person: newest.person };
+  for (const b of out.buckets) { b.hours = worked(b.a, b.b); b.breaks = [...new Set(rows.filter(r => r.a < b.b && r.b > b.a).map(r => r.kind))]; }
   if (!list.length) return out;
 
   out.runs = splitRuns(list);
@@ -192,11 +204,11 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
     start = first.t - est;
   }
   if (first.t > A) start = Math.max(start, A);
-  out.start = start; out.end = list.at(-1).t; out.hours = (out.end - start) / 60;
+  out.start = start; out.end = list.at(-1).t; out.hours = worked(start, out.end); out.breakHours = (out.end - start) / 60 - out.hours;
 
   let prev = start, tgtH = 0, covH = 0, covLb = 0, cycles = 0, tgtLab = 0, actLab = 0;
   for (const p of list) {
-    const h = Math.max(0, p.t - prev) / 60; prev = Math.max(prev, p.t);
+    const h = worked(prev, p.t); prev = Math.max(prev, p.t);
     if (p.mode === 'Units') out.units += p.qty; else if (p.mode !== 'Pounds') out.cases += p.qty;
     if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, p.mode === 'Units' ? 'lbs per unit' : 'lbs per case'); } else out.pounds += p.lbs;
     const b = out.buckets.find(x => p.t < x.b) || out.buckets.at(-1);
@@ -227,7 +239,8 @@ export function pressShift({ pallets, info }, press, date, shift, now = Infinity
   }
   if (actLab > 0 && out.coverage >= MIN_COVERAGE) out.laborPct = tgtLab / actLab;
   for (const b of out.buckets) {
-    const h = (b.b - b.a) / 60;
+    const h = b.hours;
+    if (!(h > 0)) { b.now = now >= b.a && now < b.b; b.future = now < b.a; continue; } // the whole slot was a break
     for (const x of b.parts.values()) x.efficiency = x.tgtH / h; // each run's share of the hour's bar
     b.known = b.tgtH / h;
     b.now = now >= b.a && now < b.b; b.future = now < b.a;
@@ -250,7 +263,7 @@ export function makeBuckets(A, B) {
   const list = [];
   for (let a = A; a < B; a += 60) {
     const b = Math.min(a + 60, B);
-    list.push({ a, b, parts: new Map(), modes: new Set(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+    list.push({ a, b, hours: (b - a) / 60, breaks: [], parts: new Map(), modes: new Set(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
   }
   return list;
 }
