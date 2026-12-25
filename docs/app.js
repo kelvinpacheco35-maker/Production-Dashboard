@@ -164,7 +164,7 @@ function press(r, now, top) {
     + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
   const tip = x => `${runName(x)}: ${x.pallets} pallets, ${runTotal(x)}, ${M.clock(x.first)} to ${M.clock(x.last)}`;
   const legend = `<ul class="runs" aria-label="Runs this shift">${r.runs.slice(0, COLORS.length).map(x => `<li title="${esc(tip(x))}"><i style="background:${colorOf(x.index)}"></i>${esc(runName(x))} <b>${runTotal(x)}</b></li>`).join('')}${r.runs.length > COLORS.length ? `<li title="${esc(r.runs.slice(COLORS.length).map(tip).join('\n'))}"><i style="background:${REST}"></i>${r.runs.length - COLORS.length} more runs</li>` : ''}</ul>`;
-  const pause = b => (b.breaks.length ? `<span class="pause" title="${esc(r.breaks.filter(x => x.a < b.b && x.b > b.a).map(x => `${x.kind === 'Lunch' ? 'Lunch' : 'Break'} ${M.clock(x.a)} to ${M.clock(x.b)}, not counted`).join('\n'))}">${b.breaks.join('<br>')}</span>` : '');
+  const pause = b => (b.breaks.length ? `<span class="pause" title="${esc(r.breaks.filter(x => x.a < b.b && x.b > b.a).map(x => `${x.kind === 'Lunch' ? 'Lunch' : 'Break'} at ${M.clock(x.a)}, deducted`).join('\n'))}">${b.breaks.join('<br>')}</span>` : '');
   const cols = r.buckets.map(b => {
     if (!b.pallets) return `<div class="col">${pause(b)}</div>`;
     let y = 0; const parts = [...b.parts.values()].sort((a, c) => a.run - c.run);
@@ -185,7 +185,7 @@ function press(r, now, top) {
     + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
-  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? `, less ${Math.round(r.breakHours * 60)} min breaks` : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
+  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
 }
 
 // ---------- master data ----------

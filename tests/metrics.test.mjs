@@ -114,14 +114,16 @@ test('breaks and lunch come out of the hours, hour by hour and for the shift', (
   const br = (kind, t, minutes, o = {}) => ({ press: 3, shift: 1, shift_date: D, kind, minutes, started_at: at(D, t), ...o });
   const plain = go([]), r = go([br('Break', '09:15', 15), br('Lunch', '10:10', 30)]);
   near(plain.hours, 5); near(plain.efficiency, .85); assert.equal(plain.breakHours, 0);
-  near(r.hours, 4.25); near(r.breakHours, .75); near(r.efficiency, 1); near(r.lbsPerHour, 17000 / 4.25); near(r.laborPct, 1);
-  const h9 = r.buckets[4], h8 = r.buckets[3]; assert.equal(M.clock(h9.a), '10:00 AM'); assert.deepEqual(h9.breaks, ['Lunch']); near(h9.hours, .5); near(h8.hours, .75); assert.deepEqual(h8.breaks, ['Break']);
-  near(h9.efficiency, .75 / .5); near(plain.buckets[4].efficiency, .75);
+  near(r.hours, 5 - 51 / 60); near(r.breakHours, 51 / 60); near(r.efficiency, 4.25 / 4.15); near(r.lbsPerHour, 17000 / 4.15); near(r.laborPct, 4.25 / 4.15); // 15 + 3 and 30 + 3
+  const h9 = r.buckets[4], h8 = r.buckets[3]; assert.equal(M.clock(h9.a), '10:00 AM'); assert.deepEqual(h9.breaks, ['Lunch']); near(h9.hours, 27 / 60); near(h8.hours, 42 / 60); assert.deepEqual(h8.breaks, ['Break']);
+  near(h9.efficiency, .75 / .45); near(plain.buckets[4].efficiency, .75);
   // split across two hours, and only what falls inside the press's hours
-  const split = go([br('Break', '09:50', 15)]); near(split.buckets[3].hours, 50 / 60); near(split.buckets[4].hours, 55 / 60); near(split.hours, 4.75);
+  const split = go([br('Break', '09:50', 15)]); near(split.buckets[3].hours, 50 / 60); near(split.buckets[4].hours, 52 / 60); near(split.hours, 5 - 18 / 60);
   near(go([br('Lunch', '11:30', 30)]).hours, 5); near(go([br('Lunch', '10:50', 30)]).hours, 5 - 10 / 60);
   // overlapping entries are not deducted twice; other presses, shifts and days do not count
-  near(go([br('Break', '09:15', 15), br('Lunch', '09:20', 30)]).hours, 5 - 35 / 60);
+  near(go([br('Break', '09:15', 15), br('Lunch', '09:20', 30)]).hours, 5 - 38 / 60);
+  // lunch straight after the break: both in full, 18 + 33; close together is the same, in either order
+  near(go([br('Break', '09:15', 15), br('Lunch', '09:30', 30)]).hours, 5 - 51 / 60); near(go([br('Lunch', '09:15', 30), br('Break', '09:45', 15)]).hours, 5 - 51 / 60); near(go([br('Break', '09:15', 15), br('Lunch', '09:32', 30)]).hours, 5 - 51 / 60);
   near(go([br('Break', '09:15', 15, { press: 2 }), br('Break', '09:15', 15, { shift: 2 }), br('Break', '09:15', 15, { shift_date: '2026-12-21' })]).hours, 5);
   // the 30-minute slot at the end of the shift can be all lunch
   const last = M.pressShift({ ...M.buildPallets([sheet({ created_at: at(D, '13:00'), submitted_at: at(D, '14:29'), times: ['13:59', '14:29'] })], products, staff), breaks: [br('Lunch', '14:00', 30)] }, 3, D, 1);

@@ -169,11 +169,19 @@ export function splitRuns(list) {
 // ---------- 5. One press, one shift ----------
 // Hours counted: first sheet opened to last completed pallet, less the breaks and lunch recorded in that time.
 // Breaks and lunch the press recorded for the shift, as [from, to] wall minutes without overlaps.
+// Each one is deducted with a few minutes on top, to leave and come back. Two taken back to back both get them.
+const BREAK_ALLOWANCE = 3;
 export function breakTimes(breaks, press, date, shift) {
   const rows = (breaks || []).filter(x => +x.press === press && +x.shift === shift && x.shift_date === date)
     .map(x => { const a = wall(x.started_at); return { kind: x.kind, a, b: a + +x.minutes }; }).filter(x => x.b > x.a).sort((x, y) => x.a - y.a);
   const spans = [];
-  for (const r of rows) { const last = spans.at(-1); if (last && r.a <= last[1]) last[1] = Math.max(last[1], r.b); else spans.push([r.a, r.b]); }
+  let ended = -Infinity;
+  for (const r of rows) {
+    const last = spans.at(-1), end = r.b + BREAK_ALLOWANCE;
+    if (!last || r.a > last[1]) spans.push([r.a, end]);
+    else last[1] = Math.max(last[1], r.a >= ended ? last[1] + (end - r.a) : end); // only entries that truly overlap share minutes
+    ended = Math.max(ended, r.b);
+  }
   return { rows, spans };
 }
 const onBreak = (spans, a, b) => spans.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
