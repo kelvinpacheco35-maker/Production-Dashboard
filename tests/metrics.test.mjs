@@ -147,3 +147,14 @@ test('the presses are worked out the same on a tablet with an older browser', as
   let got; try { for (const k of gone) delete Array.prototype[k]; got = draw(); } finally { for (const [k, f] of kept) if (f) Object.defineProperty(Array.prototype, k, { value: f, writable: true, configurable: true, enumerable: false }); }
   assert.equal(got, want); assert.equal(JSON.parse(got).pallets, 2);
 });
+
+test('on an open sheet a pallet counts once its finished cases are in, not when its ID is typed', () => {
+  const s = sheet({ status: 'Draft', created_at: at(D, '07:00'), submitted_at: null, updated_at: at(D, '10:00'), times: ['08:00', '08:10', '08:20'] });
+  s.finished[1].full_cases = null; s.finished[2].full_cases = null;
+  const r = run([s]); assert.equal(r.pallets, 1); assert.equal(r.pounds, 1000); near(r.hours, 1);
+  s.finished[1].full_cases = 0; assert.equal(run([s]).pallets, 2, 'zero is an entry');
+  s.finished[1].full_cases = null; s.status = 'Completed'; s.submitted_at = at(D, '10:00'); assert.equal(run([s]).pallets, 3, 'submitted sheets are unchanged');
+});
+test('the board says 5 minutes while sheets are being saved and 30 when it is quiet', () => {
+  const now = M.wall(at(D, '12:00')); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:30') }], now), 5); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:10') }], now), 30); assert.equal(M.refreshEvery([], now), 30);
+});

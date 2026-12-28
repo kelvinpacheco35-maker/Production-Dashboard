@@ -144,7 +144,10 @@ export function buildPallets(sheets, products, employees, overrides = new Map())
       const q = num(inc.cases_received);
       let { t, flag } = times[i] || { t: null, flag: 'missing' };
       if (t === null && s.status === 'Completed') t = Number.isFinite(lastKnown) ? lastKnown : wall(s.submitted_at) ?? wall(s.updated_at);
-      if (t === null || q === null) { rec.waiting++; return; } // still on the press
+      // The app stamps the time when the pallet ID is typed, which can be before the pallet is done. On an open sheet it
+      // counts once its finished cases are in too. A submitted sheet always has them.
+      const typed = s.finished?.[i]?.full_cases;
+      if (t === null || q === null || (s.status === 'Draft' && (typed === null || typed === undefined || typed === ''))) { rec.waiting++; return; }
       if (flag) rec.flags.add(flag);
       const product = findProduct(inc.item_code, products), tg = targetsFor(product, s.press);
       const per = s.measurement_mode === 'Pounds' ? 1 : pos(s.measurement_mode === 'Units' ? product?.lbs_per_unit : product?.lbs_per_case);
@@ -162,6 +165,9 @@ export function buildPallets(sheets, products, employees, overrides = new Map())
   }
   return { pallets, info };
 }
+
+// Minutes between refreshes, by the same rule as the server's timer (006_pace.sql).
+export const refreshEvery = (sheets, now) => (sheets.some(s => wall(s.updated_at) > now - 45) ? 5 : 30);
 
 // ---------- Runs ----------
 // One run = one product on one PO, even when it is split over several sheets.

@@ -3,7 +3,7 @@
 Live view of the four presses, built from the incoming pallets on the Product Reconciliation sheets. It is separate from that app and only reads from it.
 
 - `docs/` is the website (GitHub Pages serves this folder). `docs/metrics.js` holds every calculation.
-- `supabase/` is the dashboard's own server and database: the 15-minute refresh, the passcodes and the master data.
+- `supabase/` is the dashboard's own server and database: the refresh (every 5 minutes while forms are being saved, every 30 when the plant is quiet), the passcodes and the master data.
 - `tests/` runs with `npm test`. All names and numbers in the tests are invented.
 
 This repository is public so the site can be hosted. Never commit passwords, customer data or employee names.

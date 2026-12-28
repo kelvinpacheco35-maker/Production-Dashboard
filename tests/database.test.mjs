@@ -10,3 +10,16 @@ test('database: locked to visitors, one sync at a time, failures counted', async
   await assert.rejects(db.query("insert into products(item_code) values ('a b')")); await assert.rejects(db.query("insert into products(item_code,cph_350) values ('AB',0)")); await assert.rejects(db.query("insert into employees(name_key,name,shift) values ('a','A',4)"));
   await db.query("insert into change_log(kind,key) values ('x','y')");
 });
+
+test('the timer reads often while sheets are saved and rarely when it is quiet', async () => {
+  const db = new PGlite(); await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
+  await db.exec(fs.readFileSync(new URL('../supabase/migrations/001_tables.sql', import.meta.url), 'utf8'));
+  await db.exec(fs.readFileSync(new URL('../supabase/migrations/006_pace.sql', import.meta.url), 'utf8').split('select cron.schedule')[0]);
+  const due = async () => (await db.query('select public.refresh_due() x')).rows[0].x, state = q => db.query(`update public.sync_state set ${q} where id = 1`);
+  await state('last_ok = null'); assert.equal(await due(), true, 'nothing read yet');
+  await state("last_ok = now() - interval '5 minutes', pending = 0"); assert.equal(await due(), false, 'quiet');
+  await state("last_ok = now() - interval '29 minutes'"); assert.equal(await due(), true, 'half an hour later');
+  await state("last_ok = now() - interval '5 minutes', pending = 3"); assert.equal(await due(), true, 'catching up'); await state('pending = 0');
+  await db.query("insert into public.sheets(id, created_at, updated_at, data) values (gen_random_uuid(), now(), now() - interval '10 minutes', '{}')"); assert.equal(await due(), true, 'forms are being saved');
+  await db.query("update public.sheets set updated_at = now() - interval '50 minutes'"); assert.equal(await due(), false);
+});

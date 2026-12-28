@@ -97,8 +97,9 @@ function freshness() {
   const st = S.data.status, at = st.last_ok && M.wall(st.last_ok), age = at ? nowWall() - at : Infinity;
   if (S.problem) return ['late', esc(S.problem)];
   if (!at) return ['late', esc(st.error || 'Waiting for the first refresh.')];
-  if (age > 35) return ['late', `Data is from ${M.wallToDate(at) === M.wallToDate(nowWall()) ? '' : longDate(M.wallToDate(at)) + ' '}${M.clock(at)}. ${esc(st.error || 'The refresh is late.')}`];
-  return ['', `Data as of ${M.clock(at)}, refreshes every 15 minutes${st.pending ? ` (catching up, ${st.pending} sheets left)` : ''}`];
+  const every = M.refreshEvery(S.data.sheets, nowWall());
+  if (age > (every === 5 ? 20 : 45)) return ['late', `Data is from ${M.wallToDate(at) === M.wallToDate(nowWall()) ? '' : longDate(M.wallToDate(at)) + ' '}${M.clock(at)}. ${esc(st.error || 'The refresh is late.')}`];
+  return ['', `Data as of ${M.clock(at)}${S.live || S.tab !== 'board' ? `, refreshes every ${every} minutes` : ''}${st.pending ? ` (catching up, ${st.pending} sheets left)` : ''}`];
 }
 function render() {
   const t = target(), [cls, txt] = freshness();
