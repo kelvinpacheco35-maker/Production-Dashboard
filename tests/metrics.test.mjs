@@ -140,3 +140,10 @@ test('shifts assigned in the app are used unless the dashboard has its own', () 
   const s = sheet({ employee: 'Ann', created_at: at(D, '14:05'), submitted_at: at(D, '15:00'), times: ['14:10', '14:20'] }); // the overlap
   assert.equal(M.buildPallets([s], products, m).info[0].shift, 2); assert.equal(M.buildPallets([{ ...s, employee: 'New Hire' }], products, m).info[0].shift, 1);
 });
+
+test('the presses are worked out the same on a tablet with an older browser', async () => {
+  const s = sheet({ created_at: at(D, '07:00'), submitted_at: at(D, '09:00'), times: ['07:30', '08:30'] }), draw = () => JSON.stringify(M.pressShift({ ...M.buildPallets([s], products, new Map()), breaks: [{ press: s.press, shift: 1, shift_date: D, kind: 'Break', minutes: 15, started_at: at(D, '08:00') }] }, s.press, D, 1));
+  const want = draw(), gone = ['at', 'findLast', 'findLastIndex', 'toSorted', 'toReversed', 'toSpliced', 'with'], kept = gone.map(k => [k, Array.prototype[k]]);
+  let got; try { for (const k of gone) delete Array.prototype[k]; got = draw(); } finally { for (const [k, f] of kept) if (f) Object.defineProperty(Array.prototype, k, { value: f, writable: true, configurable: true, enumerable: false }); }
+  assert.equal(got, want); assert.equal(JSON.parse(got).pallets, 2);
+});

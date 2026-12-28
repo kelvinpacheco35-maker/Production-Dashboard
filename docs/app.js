@@ -117,7 +117,7 @@ function render() {
     app.querySelector('[data-live]').onclick = () => { S.live = true; show(); };
     app.querySelector('#date').onchange = e => { if (!e.target.value) return; S.live = false; S.shift = t.shift; S.date = e.target.value; show(); };
     app.querySelectorAll('[data-shift]').forEach(b => b.onclick = () => { S.live = false; S.date = t.date; S.shift = +b.dataset.shift; show(); });
-    board(main, t);
+    try { board(main, t); } catch (e) { console.error(e); main.className = 'page'; main.innerHTML = `<h2>The presses could not be shown</h2><p class="lead">Update the browser on this device, or open the dashboard in Chrome. Details: ${esc(e.message)}</p>`; }
   } else ({ products, people, check })[S.tab](main);
   if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   const w = app.querySelector('.wrap'); if (w && scroll) w.scrollTop = scroll;

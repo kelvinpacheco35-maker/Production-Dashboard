@@ -34,6 +34,8 @@ export const personKey = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ')
 const num = x => (x === null || x === undefined || x === '' || Number.isNaN(+x) ? null : +x);
 // How a sheet counts: 'lb', 'units' or 'cases' (older sheets without a mode are cases).
 export const unitWord = mode => (mode === 'Pounds' ? 'lb' : mode === 'Units' ? 'units' : 'cases');
+// Array.prototype.at is missing on tablets with a browser from before mid-2021.
+const lastOf = a => (a && a.length ? a[a.length - 1] : undefined);
 const pos = x => { const n = num(x); return n !== null && n > 0 ? n : null; };
 
 // ---------- 1. When was each pallet completed? ----------
@@ -193,7 +195,7 @@ export function breakTimes(breaks, press, date, shift) {
   const spans = [];
   let ended = -Infinity;
   for (const r of rows) {
-    const last = spans.at(-1), end = r.b + BREAK_ALLOWANCE;
+    const last = lastOf(spans), end = r.b + BREAK_ALLOWANCE;
     if (!last || r.a > last[1]) spans.push([r.a, end]);
     else last[1] = Math.max(last[1], r.a >= ended ? last[1] + (end - r.a) : end); // only entries that truly overlap share minutes
     ended = Math.max(ended, r.b);
@@ -215,7 +217,7 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
   };
   const open = mine.filter(r => r.sheet.status === 'Draft').sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   const newest = open || [...mine].sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
-  if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: newest.sheet.incoming?.at(-1)?.item_code, open: newest === open, person: newest.person };
+  if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: lastOf(newest.sheet.incoming)?.item_code, open: newest === open, person: newest.person };
   for (const b of out.buckets) { b.hours = worked(b.a, b.b); b.breaks = [...new Set(rows.filter(r => r.a < b.b && r.b > b.a).map(r => r.kind))]; }
   if (!list.length) return out;
 
@@ -228,14 +230,14 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
     start = first.t - est;
   }
   if (first.t > A) start = Math.max(start, A);
-  out.start = start; out.end = list.at(-1).t; out.hours = worked(start, out.end); out.breakHours = (out.end - start) / 60 - out.hours;
+  out.start = start; out.end = lastOf(list).t; out.hours = worked(start, out.end); out.breakHours = (out.end - start) / 60 - out.hours;
 
   let prev = start, tgtH = 0, covH = 0, covLb = 0, cycles = 0, tgtLab = 0, actLab = 0;
   for (const p of list) {
     const h = worked(prev, p.t); prev = Math.max(prev, p.t);
     if (p.mode === 'Units') out.units += p.qty; else if (p.mode !== 'Pounds') out.cases += p.qty;
     if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, p.mode === 'Units' ? 'lbs per unit' : 'lbs per case'); } else out.pounds += p.lbs;
-    const b = out.buckets.find(x => p.t < x.b) || out.buckets.at(-1);
+    const b = out.buckets.find(x => p.t < x.b) || lastOf(out.buckets);
     if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0 });
     const part = b.parts.get(p.run);
     b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.modes.add(p.mode); b.qty += p.qty;
