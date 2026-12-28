@@ -160,11 +160,16 @@ test('the board says 5 minutes while sheets are being saved and 30 when it is qu
 });
 
 // In these, 160 cases of A1 on press 3 are 4,000 lb: exactly one hour at target.
-test('opening the sheet late does not raise the score: the first pallet never counts as faster than its target', () => {
+test('opening the sheet late does not raise the score', () => {
   const go = open => run([sheet({ created_at: at(D, open), submitted_at: at(D, '09:10'), times: ['08:00', '09:00'], q: [160, 160] })]);
   for (const open of ['07:00', '07:30', '07:50', '07:59', '08:00', '08:05']) near(go(open).efficiency, 1);
   near(go('06:30').efficiency, .8); // two target hours in two and a half: a slow first pallet still counts in full
   near(run([sheet({ created_at: at(D, '07:30'), submitted_at: at(D, '11:10'), times: ['08:00', '11:00'], items: ['ZZ', 'ZZ'] })]).hours, 3.5); // no target: as opened
+});
+test('a press running faster than target keeps its score above 100%, first pallet included', () => {
+  const go = (open, times = ['08:00', '08:50', '09:40']) => run([sheet({ created_at: at(D, open), submitted_at: at(D, '10:10'), times, q: times.map(() => 160) })]).efficiency; // an hour of work every 50 minutes
+  for (const open of ['07:10', '07:30', '07:59', '08:00', '08:05']) near(go(open), 1.2);
+  near(go('07:50', ['08:00', '08:01', '08:02']), 3 / (42 / 60)); // times caught up from paper say nothing about pace: the first pallet gets 150% at most
 });
 test('the hour in progress is measured on the time worked so far', () => {
   const s = sheet({ status: 'Draft', created_at: at(D, '07:00'), submitted_at: null, updated_at: at(D, '08:30'), times: ['07:20', '07:40', '08:00', '08:20'], q: Array(4).fill(160 / 3) }); // 20-minute pallets, on pace

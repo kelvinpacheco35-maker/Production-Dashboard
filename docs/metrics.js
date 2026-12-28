@@ -206,7 +206,8 @@ export function splitRuns(list) {
 
 // ---------- 5. One press, one shift ----------
 // Hours counted: first sheet opened to last completed pallet, less the breaks and lunch recorded in that time.
-// A sheet is often opened after its first pallet was started, so that pallet never counts as faster than its target.
+// A sheet is often opened after its first pallet was started, so that pallet never counts as
+// faster than the press ran for the rest of the shift (or than its target, if the press ran slower or has nothing else yet).
 // Breaks and lunch the press recorded for the shift, as [from, to] wall minutes without overlaps.
 // Each one is deducted with a few minutes on top, to leave and come back. Two taken back to back both get them.
 const BREAK_ALLOWANCE = 3;
@@ -246,7 +247,12 @@ export function pressShift({ pallets, info, breaks, asOf }, press, date, shift, 
   out.runs = splitRuns(list);
   const first = list[0], run = Math.min(...mine.map(r => wall(r.sheet.created_at)));
   let start = run;
-  if (targetHours(first)) start = Math.min(run, first.t - targetHours(first) * 60);
+  if (targetHours(first)) {
+    let target = 0, took = 0;
+    list.slice(1).forEach((p, i) => { if (targetHours(p) !== null) { target += targetHours(p); took += worked(list[i].t, p.t); } });
+    const pace = took > 0 ? Math.min(HIGH, Math.max(1, target / took)) : 1;
+    start = Math.min(run, first.t - targetHours(first) / pace * 60);
+  }
   else if (run >= first.t) start = first.t - (list.length > 1 ? median(list.slice(1).map((p, i) => p.t - list[i].t)) : 0); // opened after its first pallet came out
   if (first.t > A) start = Math.max(start, A);
   out.start = start; out.end = lastOf(list).t; out.hours = worked(start, out.end); out.breakHours = (out.end - start) / 60 - out.hours;
