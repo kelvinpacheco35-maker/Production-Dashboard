@@ -158,7 +158,7 @@ function press(r, now, top) {
   const k = (h, v, d) => `<div><h3>${h}</h3><p class="v">${v}</p><p class="d" title="${esc(d)}">${esc(d)}</p></div>`;
   const total = r.pounds ? n0(r.pounds) + (r.lbsMissing ? '+' : '') : none;
   const kp = k('Lbs per hour', r.lbsPerHour ? n0(r.lbsPerHour) + (r.lbsMissing ? '+' : '') : none, r.targetLbsPerHour ? `Target ${n0(r.targetLbsPerHour)}` : noTarget)
-    + k('Cycles per hour (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : noTarget)
+    + k('Cycles/hr (est.)', r.cyclesPerHour ? n1(r.cyclesPerHour) : none, r.targetCyclesPerHour ? `Target ${n1(r.targetCyclesPerHour)}` : noTarget)
     + k('Total pounds', total, [r.cases && `${n0(r.cases)} cases`, r.units && `${n0(r.units)} units`, `${r.pallets} pallets`].filter(Boolean).join(', '))
     + k('Efficiency', r.efficiency ? mark(r.efficiency) + pct(r.efficiency) : none, r.efficiency ? (partial ? `From ${pct0(r.coverage)} of pallets` : 'Target 100%') : noTarget)
     + k('Lbs/labor hr %', r.laborPct ? mark(r.laborPct) + pct(r.laborPct) : none, r.laborPct ? (r.laborEstimated ? 'Est., no headcount' : 'Target 100%') : noTarget);
