@@ -90,3 +90,33 @@ test('a pallet handed off to another run counts once, for the operator who finis
   await w.call({ action: 'sync' }, cron); const got = w.store.sheetsMap.get(s.id);
   assert.deepEqual(got.incoming.map(i => i.pallet_id), ['P1', 'P3']); assert.equal(got.finished[1].pallet_id, 'F3'); assert.equal('handoff' in got, false);
 });
+
+test('adding a product that is already in the list is refused and keeps its numbers', async () => {
+  const w = world(), a = await admin(w), save = (row, extra) => w.call({ action: 'save', kind: 'product', row, ...extra }, a);
+  await save({ item_code: 'A1', lbs_per_case: 25, cph_350: 8 });
+  const again = await save({ item_code: ' a1 ' }, { create: true }); assert.equal(again.status, 409); assert.match(again.body.error, /A1/);
+  await save({ item_code: 'a1' }); // a screen still open from before this change does not say that it is adding
+  const p = w.store.t.products.get('A1'); assert.equal(p.lbs_per_case, 25); assert.equal(p.cph_350, 8);
+  assert.equal((await save({ item_code: 'NEW' }, { create: true })).status, 200);
+});
+test('two admins editing different boxes of one row keep both changes', async () => {
+  const w = world(), a = await admin(w), save = (kind, row, changed) => w.call({ action: 'save', kind, row, changed }, a);
+  const p = { item_code: 'A1', cph_350: 8, fill_350: 500 }; await save('product', p);
+  await save('product', { ...p, cph_350: 9 }, ['cph_350']); const r = await save('product', { ...p, fill_350: '' }, ['fill_350']); // the second screen still shows 8
+  assert.equal(r.body.row.cph_350, 9); assert.equal(r.body.row.fill_350, null, 'an emptied box is still cleared');
+  const e = { name: 'Ann', shift: 1, same_as: '', verified: false }; await save('employee', e);
+  await save('employee', { ...e, shift: 2 }, ['shift']); assert.equal((await save('employee', { ...e, verified: true }, ['verified'])).body.row.shift, 2);
+  assert.equal((await save('employee', { ...e, shift: '' }, ['shift'])).status, 400, 'verified still needs a shift');
+  const o = { sheet_id: mk(1).id, shift: '', excluded: false }; await save('override', { ...o, shift: 2 }, ['shift']);
+  const s = (await save('override', { ...o, excluded: true }, ['excluded'])).body.row; assert.equal(s.shift, 2); assert.equal(s.excluded, true);
+});
+test('a list that is suddenly short removes nothing until an admin confirms that number', async () => {
+  const w = world(Array.from({ length: 20 }, (_, i) => mk(i + 1))), cron = { 'x-cron-key': 'cron-secret' }; await w.call({ action: 'sync' }, cron);
+  const all = w.source.sheets, size = () => w.store.sheetsMap.size; w.source.sheets = all.slice(0, 1); w.tick(5);
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.held, 19); assert.equal(size(), 20);
+  assert.match((await w.call({ action: 'data', ...range }, await view(w))).body.status.error, /19 sheets/);
+  w.source.sheets = []; w.tick(5); assert.equal((await w.call({ action: 'sync', remove: 20 }, await admin(w))).body.held, 20, 'an empty list is never believed'); assert.equal(size(), 20);
+  w.source.sheets = all.slice(0, 1); w.tick(5); await w.call({ action: 'sync', remove: 5 }, await admin(w)); assert.equal(size(), 20, 'more are missing than were confirmed');
+  w.tick(5); assert.equal((await w.call({ action: 'sync', remove: 19 }, await admin(w))).body.held, 0); assert.equal(size(), 1);
+  assert.equal((await w.call({ action: 'data', ...range }, await view(w))).body.status.error, null);
+});

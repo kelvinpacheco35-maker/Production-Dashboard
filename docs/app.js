@@ -42,7 +42,7 @@ async function load(range) {
         raw: d, status: d.status, sheets: d.sheets,
         products: M.toMap(d.products, p => p.item_code), employees: M.withAppShifts(M.toMap(d.employees, e => e.name_key), d.people), overrides: M.toMap(d.overrides, o => o.sheet_id),
       };
-      x.built = { ...M.buildPallets(x.sheets, x.products, x.employees, x.overrides), breaks: d.breaks || [] };
+      x.built = { ...M.buildPallets(x.sheets, x.products, x.employees, x.overrides), breaks: d.breaks || [], asOf: M.wall(d.status.last_ok) ?? undefined };
 
       S.data = range ? { ...x, forRange: true } : x;
       return true;
@@ -99,7 +99,7 @@ function freshness() {
   if (!at) return ['late', esc(st.error || 'Waiting for the first refresh.')];
   const every = M.refreshEvery(S.data.sheets, nowWall());
   if (age > (every === 5 ? 20 : 45)) return ['late', `Data is from ${M.wallToDate(at) === M.wallToDate(nowWall()) ? '' : longDate(M.wallToDate(at)) + ' '}${M.clock(at)}. ${esc(st.error || 'The refresh is late.')}`];
-  return ['', `Data as of ${M.clock(at)}${S.live || S.tab !== 'board' ? `, refreshes every ${every} minutes` : ''}${st.pending ? ` (catching up, ${st.pending} sheets left)` : ''}`];
+  return [st.error ? 'late' : '', `Data as of ${M.clock(at)}${S.live || S.tab !== 'board' ? `, refreshes every ${every} minutes` : ''}${st.pending ? ` (catching up, ${st.pending} sheets left)` : ''}${st.error ? `. ${esc(st.error)}` : ''}`];
 }
 function render() {
   const t = target(), [cls, txt] = freshness();
@@ -138,7 +138,7 @@ function board(main, t) {
   const top = Math.min(2, Math.max(1.1, ...shown.flatMap(r => r.buckets.map(b => b.known + (b.covered < b.pallets ? NO_TARGET : 0))))) * 1.14;
   main.className = 'board';
   main.innerHTML = shown.map(r => press(r, now, top)).join('');
-  main.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'products') S.filter = { q: b.dataset.q || '', need: false }; show(b.dataset.go); });
+  main.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'products') S.filter = { q: b.dataset.q || '', need: false }; else S.flagged = b.dataset.go === 'check' && !!b.dataset.marked; show(b.dataset.go); });
 }
 const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'], REST = '#7d858e', NO_TARGET = 0.3;
 const colorOf = i => COLORS[i] || REST;
@@ -186,14 +186,17 @@ function press(r, now, top) {
     + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
-  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
+  const odd = ['high', 'quantity', 'duplicate'].filter(f => r.flags.has(f));
+  const doubt = odd.length ? `<p class="note"><button data-go="check" ${odd.some(f => f !== 'high') ? 'data-marked="1"' : ''}>Check the sheets</button> ${odd.map(f => FLAGS[f]).join('; ')}</p>` : '';
+  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${doubt}${chart}</section>`;
 }
 
 // ---------- master data ----------
 const adminBar = () => (S.admin ? '<span class="tag k">Admin: changes save as you leave each box</span>' : '<button class="main" id="adm">Sign in to edit</button>');
 function wireAdmin(main) { const b = main.querySelector('#adm'); if (b) b.onclick = () => askAdmin(); }
-async function save(kind, row, el) {
-  try { const r = await call('save', { kind, row }); toast('Saved'); return r.row; }
+// changed: the boxes that were edited. The server writes only those, so another admin's edits to the same row stay.
+async function save(kind, row, changed, el, extra = {}) {
+  try { const r = await call('save', { kind, row, changed, ...extra }); toast('Saved'); return r.row; }
   catch (e) { if (e.status === 401 && signedOut()) askAdmin(); toast(e.message, true); if (el) el.focus(); return null; }
 }
 function products(main) {
@@ -230,7 +233,7 @@ function products(main) {
     const tr = e.target.closest('tr'); if (!tr || !S.admin) return;
     const row = { ...(D.products.get(tr.dataset.code) || {}), item_code: tr.dataset.code };
     tr.querySelectorAll('[data-k]').forEach(i => { row[i.dataset.k] = i.value; });
-    const saved = await save('product', row, e.target);
+    const saved = await save('product', row, [e.target.dataset.k], e.target);
     if (!saved) { e.target.value = D.products.get(tr.dataset.code)?.[e.target.dataset.k] ?? ''; return; }
     if (e.target.dataset.k === 'same_as') { await show('products', true); return; }
     D.products.set(saved.item_code, saved); const r = rows.find(x => x.code === saved.item_code); r.p = saved; r.miss = M.productMissing(saved, r.u);
@@ -239,7 +242,12 @@ function products(main) {
     tmp.innerHTML = draw(r); const fresh = tmp.firstElementChild; tr.replaceWith(fresh); if (next) { const i = fresh.querySelector(`[data-k="${next}"]`); i.focus(); i.select(); }
   };
   const add = main.querySelector('#add');
-  if (add) add.onclick = () => ask('Add a product', 'Item code', async v => { const s = await save('product', { item_code: v }); if (s) { S.filter = { q: s.item_code, need: false }; show(); } });
+  if (add) add.onclick = () => ask('Add a product', 'Item code', async v => {
+    const code = M.itemKey(v), old = D.products.has(code);
+    if (old) toast(`${code} is already in the list.`, true);
+    const s = old ? { item_code: code } : await save('product', { item_code: v }, [], null, { create: true });
+    if (s) { S.filter = { q: s.item_code, need: false }; show(); }
+  });
 }
 function ask(title, label, done) {
   const d = document.createElement('dialog');
@@ -265,14 +273,14 @@ function people(main) {
   wireAdmin(main);
   main.querySelector('tbody').onchange = async e => {
     const tr = e.target.closest('tr'), r = rows.find(x => x.k === tr.dataset.key), g = k => tr.querySelector(`[data-k="${k}"]`);
-    if (await save('employee', { name: r.e.name, shift: g('shift').value, same_as: g('same_as').value, verified: g('verified').checked }, e.target)) await show('people', true); else render();
+    if (await save('employee', { name: r.e.name, shift: g('shift').value, same_as: g('same_as').value, verified: g('verified').checked }, [e.target.dataset.k], e.target)) await show('people', true); else render();
   };
   const f = main.querySelector('#fill');
-  if (f) f.onclick = async () => { f.disabled = true; let n = 0; for (const r of todo) if (await save('employee', { name: r.e.name, shift: r.u.suggested, verified: false })) n++; else break; await show('people', true); toast(`${n} shifts filled in. Check them and tick Verified.`); };
+  if (f) f.onclick = async () => { f.disabled = true; let n = 0; for (const r of todo) if (await save('employee', { name: r.e.name, shift: r.u.suggested }, ['shift'])) n++; else break; await show('people', true); toast(`${n} shifts filled in. Check them and tick Verified.`); };
 }
 
 // ---------- data check ----------
-const FLAGS = { ampm: 'AM/PM corrected', doubt: 'Time looks wrong', missing: 'Completion time missing', unassigned: 'Operator has no shift', outside: 'Worked outside assigned shift', headcount: 'No headcount', press: 'No press', lbs: 'No lbs per case or unit', targets: 'No targets' };
+const FLAGS = { ampm: 'AM/PM corrected', doubt: 'Time looks wrong', missing: 'Completion time missing', unassigned: 'Operator has no shift', outside: 'Worked outside assigned shift', headcount: 'No headcount', press: 'No press', lbs: 'No lbs per case or unit', targets: 'No targets', quantity: 'Quantity far above usual', duplicate: 'Same pallet entered twice', high: 'Efficiency too high to be right' };
 function check(main) {
   main.className = 'page';
   const D = S.data, all = D.built.info.filter(r => r.sheet.created_at).sort((a, b) => Date.parse(b.sheet.created_at) - Date.parse(a.sheet.created_at));
@@ -291,24 +299,26 @@ function check(main) {
   main.querySelector('#days').onchange = e => { S.days = +e.target.value; show('check', true); };
   main.querySelector('#fl').onchange = e => { S.flagged = e.target.checked; render(); };
   main.querySelector('#csv').onclick = csv;
-  const sy = main.querySelector('#sync'); if (sy) sy.onclick = async () => { sy.disabled = true; try { const r = await call('sync'); toast(r.skipped ? 'A refresh is already running or paused.' : `Refreshed, ${r.updated} sheets updated`); } catch (e) { toast(e.message, true); } show('check', true); };
+  const sy = main.querySelector('#sync'); if (sy) sy.onclick = async () => { sy.disabled = true; try { let r = await call('sync');
+    if (r.held && confirm(`${r.held} sheets kept here are no longer in the reconciliation app's list. Remove them from the dashboard?\n\nOnly do this if they really were voided or deleted there. Sheets older than 60 days cannot be read again.`)) r = await call('sync', { remove: r.held });
+    toast(r.skipped ? 'A refresh is already running or paused.' : `Refreshed, ${r.updated} sheets updated`); } catch (e) { toast(e.message, true); } show('check', true); };
   main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const id = b.closest('tr').dataset.id; S.open.has(id) ? S.open.delete(id) : S.open.add(id); render(); });
   main.querySelector('tbody').onchange = async e => {
     const tr = e.target.closest('tr[data-id]'), g = k => tr.querySelector(`[data-k="${k}"]`);
-    if (await save('override', { sheet_id: tr.dataset.id, shift: g('shift').value, excluded: g('excluded').checked }, e.target)) await show('check', true); else render();
+    if (await save('override', { sheet_id: tr.dataset.id, shift: g('shift').value, excluded: g('excluded').checked }, [e.target.dataset.k], e.target)) await show('check', true); else render();
   };
 }
 function detail(s) {
-  const t = M.resolveTimes(s);
+  const t = M.resolveTimes(s), marks = new Map(S.data.built.pallets.filter(p => p.sheet === s).map(p => [p.row, p.marks]));
   return `<tr class="sub"><td></td><td colspan="15"><table><thead><tr><th>#</th><th>Incoming pallet</th><th>Item</th><th class="n">Received</th><th>Time on sheet</th><th>Time used</th><th></th></tr></thead><tbody>${(s.incoming || []).map((i, n) => {
     const f = s.finished?.[n], x = t[n]; const typed = f?.completion_time?.slice(0, 5).split(':').map(Number);
-    return `<tr><td>${n + 1}</td><td>${esc(i.pallet_id)}</td><td>${esc(i.item_code)}</td><td class="n">${i.cases_received ?? ''}</td><td>${typed ? M.clock(typed[0] * 60 + typed[1]) : 'none'}</td><td>${x?.t != null ? M.clock(x.t) : ''}</td><td>${x?.flag ? `<span class="tag w">${FLAGS[x.flag]}</span>` : ''}</td></tr>`;
+    return `<tr><td>${n + 1}</td><td>${esc(i.pallet_id)}</td><td>${esc(i.item_code)}</td><td class="n">${i.cases_received ?? ''}</td><td>${typed ? M.clock(typed[0] * 60 + typed[1]) : 'none'}</td><td>${x?.t != null ? M.clock(x.t) : ''}</td><td>${[x?.flag, ...(marks.get(n) || [])].filter(Boolean).map(f => `<span class="tag w">${FLAGS[f]}</span>`).join('')}</td></tr>`;
   }).join('')}</tbody></table></td></tr>`;
 }
 function csv() {
   const q = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['Production date', 'Shift', 'Press', 'Customer', 'PO', 'Run', 'Operator', 'Headcount', 'Item code', 'Product', 'Incoming pallet', 'Completed', 'Quantity', 'Unit', 'Pounds', 'Target cycles/hr', 'Target lbs/cycle', 'Target labor', 'Note']];
-  for (const p of [...S.data.built.pallets].sort((a, b) => a.t - b.t)) rows.push([p.date, p.shift, p.press, p.sheet.customer, p.sheet.po, p.sheet.run_number, p.person?.name || p.sheet.employee, p.heads, p.item, p.product?.description, p.pallet, `${M.wallToDate(p.t)} ${M.clock(p.t)}`, p.qty, M.unitWord(p.mode), p.lbs, p.cph, p.fill, p.labor, p.flag ? FLAGS[p.flag] : '']);
+  for (const p of [...S.data.built.pallets].sort((a, b) => a.t - b.t)) rows.push([p.date, p.shift, p.press, p.sheet.customer, p.sheet.po, p.sheet.run_number, p.person?.name || p.sheet.employee, p.heads, p.item, p.product?.description, p.pallet, `${M.wallToDate(p.t)} ${M.clock(p.t)}`, p.qty, M.unitWord(p.mode), p.lbs, p.cph, p.fill, p.labor, [p.flag, ...p.marks].filter(Boolean).map(f => FLAGS[f]).join('; ')]);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
   a.download = `pallets-last-${S.days}-days.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

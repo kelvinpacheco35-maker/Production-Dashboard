@@ -3,6 +3,7 @@
 const SOURCE_ACTIONS = new Set(['login', 'list', 'get', 'plan_list']);
 // Supabase allows a function 30 calls to other functions per run: two sign-ins, two lists, the breaks and 25 sheets fit.
 const KEEP_DAYS = 60, MAX_PER_RUN = 25, STALE_MINUTES = 16;
+const MAX_REMOVED = 10; // more sheets than this gone at once looks like a bad answer, not like voided sheets
 const enc = new TextEncoder();
 const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
@@ -75,7 +76,8 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
     incoming: (s.incoming || []).filter(i => !s.handoff?.rows?.[i.id]?.given).map(i => ({ item_code: i.item_code, pallet_id: i.pallet_id, lot_number: i.lot_number, cases_received: i.cases_received })),
     finished: (s.finished || []).map(f => ({ pallet_id: f.pallet_id, full_cases: f.full_cases, completion_time: f.completion_time })),
   });
-  async function sync() {
+  // remove: how many missing sheets an admin has confirmed may go.
+  async function sync(remove = 0) {
     if (!(await store.claimSync())) return { skipped: true };
     try {
       const state = await store.state();
@@ -98,9 +100,12 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       }
       if (done.length) await store.saveSheets(done);
       // A sheet that was voided drops off the list, so it drops off here too.
-      if (list.sheets.length && list.sheets.length < 5000) {
+      // A list that is empty or suddenly much shorter is not believed: old sheets could not be read again.
+      let held = 0;
+      if (list.sheets.length < 5000) {
         const live = new Set(list.sheets.map(s => s.id)), gone = [...have.keys()].filter(id => !live.has(id));
-        if (gone.length) await store.removeSheets(gone);
+        if (gone.length && (!list.sheets.length || gone.length > Math.max(MAX_REMOVED, remove))) held = gone.length;
+        else if (gone.length) await store.removeSheets(gone);
       }
       await store.addEmployees([...new Map(done.map(s => [nameKey(s.employee), String(s.employee || '').trim()])).entries()].filter(([k]) => k));
       // The breaks are read again in full each time, so a cancelled or corrected one is right on the next refresh.
@@ -111,8 +116,8 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
         if (Array.isArray(got.breaks)) breaks = got.breaks.map(b => ({ press: b.press, shift: b.shift, shift_date: b.shift_date, kind: b.kind, minutes: b.minutes, started_at: b.started_at }));
       } catch (e) { failed ||= `breaks: ${e.message}`; }
       const pending = changed.length - done.length;
-      await store.patchState({ ...(breaks ? { breaks } : {}), ...(people ? { people } : {}), last_ok: new Date(now()).toISOString(), last_error: failed ? `Some data could not be read and will be tried again (${failed}).`.slice(0, 300) : null, pending, running_until: new Date(0).toISOString() });
-      return { ok: true, updated: done.length, pending };
+      await store.patchState({ ...(breaks ? { breaks } : {}), ...(people ? { people } : {}), last_ok: new Date(now()).toISOString(), last_error: [held && `${held} sheets are missing from the reconciliation app's list and were kept. An admin can check this under Data check.`, failed && `Some data could not be read and will be tried again (${failed}).`].filter(Boolean).join(' ').slice(0, 300) || null, pending, running_until: new Date(0).toISOString() });
+      return { ok: true, updated: done.length, pending, held };
     } catch (e) {
       await store.patchState({ last_error: String(e.message || e).slice(0, 300), running_until: new Date(0).toISOString() });
       throw e;
@@ -140,25 +145,31 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
     if (rows.some(r => r.same_as === key)) throw new Stop(400, `Other rows are matched to "${key}", so it has to stay the main one.`);
     return link;
   }
+  // Only the boxes that were changed are written, so two people editing one row keep both changes.
+  const only = (row, changed, key) => Object.fromEntries(Object.entries(row).filter(([k]) => key.includes(k) || changed.includes(k)));
   const saves = {
-    async product(p) {
+    async product(p, changed, create) {
       const item_code = itemKey(p.item_code); if (!item_code || item_code.length > 200) throw new Stop(400, 'Enter an item code.');
       const row = { item_code, description: text(p.description), customer: text(p.customer), notes: text(p.notes, 500), lbs_per_case: number(p.lbs_per_case, 'Lbs per case'), lbs_per_unit: number(p.lbs_per_unit, 'Lbs per unit') };
       for (const v of [425, 350]) { row[`cph_${v}`] = number(p[`cph_${v}`], 'Cycles per hour'); row[`fill_${v}`] = number(p[`fill_${v}`], 'Lbs per cycle'); row[`labor_${v}`] = number(p[`labor_${v}`], 'Labor'); }
       row.cph_press4 = number(p.cph_press4, 'Press 4 cycles per hour');
-      row.same_as = checkLink(await store.all('products'), 'item_code', item_code, itemKey(p.same_as) || null, 'product');
-      return store.upsert('products', 'item_code', row);
+      const all = await store.all('products');
+      if (create && all.some(r => r.item_code === item_code)) throw new Stop(409, `${item_code} is already in the list.`);
+      if (changed.includes('same_as')) row.same_as = checkLink(all, 'item_code', item_code, itemKey(p.same_as) || null, 'product');
+      return store.upsert('products', 'item_code', only(row, changed, ['item_code']));
     },
-    async employee(p) {
+    async employee(p, changed) {
       const name = text(p.name, 100), name_key = nameKey(name); if (!name_key) throw new Stop(400, 'Enter a name.');
       const row = { name_key, name, shift: shiftOf(p.shift), verified: !!p.verified };
-      row.same_as = checkLink(await store.all('employees'), 'name_key', name_key, nameKey(p.same_as) || null, 'employee');
-      if (row.verified && !row.shift && !row.same_as) throw new Stop(400, 'Choose a shift before verifying.');
-      return store.upsert('employees', 'name_key', row);
+      const all = await store.all('employees');
+      if (changed.includes('same_as')) row.same_as = checkLink(all, 'name_key', name_key, nameKey(p.same_as) || null, 'employee');
+      const write = only(row, changed, ['name_key', 'name']), result = { ...all.find(r => r.name_key === name_key), ...write };
+      if (result.verified && !result.shift && !result.same_as) throw new Stop(400, 'Choose a shift before verifying.');
+      return store.upsert('employees', 'name_key', write);
     },
-    async override(p) {
+    async override(p, changed) {
       if (!/^[0-9a-f-]{36}$/i.test(p.sheet_id || '')) throw new Stop(400, 'Sheet not found.');
-      return store.upsert('sheet_overrides', 'sheet_id', { sheet_id: p.sheet_id, excluded: !!p.excluded, shift: shiftOf(p.shift), note: text(p.note, 300) });
+      return store.upsert('sheet_overrides', 'sheet_id', only({ sheet_id: p.sheet_id, excluded: !!p.excluded, shift: shiftOf(p.shift), note: text(p.note, 300) }, changed, ['sheet_id']));
     },
   };
 
@@ -184,10 +195,13 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       return { role, now: new Date(now()).toISOString(), status: status(s), sheets, products, employees, overrides, breaks: s.breaks || [], people: s.people || [] };
     }
     if (role !== 'admin') throw new Stop(403, 'Sign in as admin to make changes.');
-    if (action === 'save' && Object.hasOwn(saves, body.kind)) return { row: await saves[body.kind](body.row || {}) };
+    if (action === 'save' && Object.hasOwn(saves, body.kind)) {
+      const row = body.row || {}, changed = Array.isArray(body.changed) ? body.changed : Object.keys(row);
+      return { row: await saves[body.kind](row, changed, body.create === true) };
+    }
     if (action === 'sync') {
       // Always 502 here: a 401 from the reconciliation app must not sign the admin out of the dashboard.
-      let r; try { r = await sync(); } catch (e) { throw new Stop(502, e.message); }
+      let r; try { r = await sync(Number(body.remove) || 0); } catch (e) { throw new Stop(502, e.message); }
       return { ...r, status: status(await store.state()) };
     }
     throw new Stop(400, 'Unknown request.');
