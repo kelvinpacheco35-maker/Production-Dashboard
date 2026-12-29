@@ -309,6 +309,15 @@ export function currentShift(nowWall) {
 }
 
 // ---------- 6. What the master tables still need ----------
+export const shiftBefore = ({ date, shift }) => (shift === 1 ? { date: addDays(date, -1), shift: 3 } : { date, shift: shift - 1 });
+// Pounds of all four presses for the live header: the shift running now, its production day so far (1st, 2nd and 3rd
+// shift, from 6 AM), and the shift before it.
+export function liveTotals(built, now) {
+  const sum = list => list.reduce((o, t) => { for (const p of PRESSES) { const r = pressShift(built, p.press, t.date, t.shift, now); o.pounds += r.pounds; o.pallets += r.pallets; if (r.lbsMissing) o.missing = true; } return o; }, { pounds: 0, pallets: 0, missing: false });
+  const t = currentShift(now), before = shiftBefore(t);
+  return { shift: { ...t, ...sum([t]) }, day: { date: t.date, ...sum([1, 2, 3].map(shift => ({ date: t.date, shift }))) }, past: { ...before, ...sum([before]) } };
+}
+
 export function productUsage(sheets) {
   const m = new Map();
   for (const s of sheets) for (const i of s.incoming || []) {

@@ -111,7 +111,7 @@ function render() {
      <input type="date" id="date" aria-label="Date" value="${t.date}" max="${M.wallToDate(nowWall())}">
      ${[1, 2, 3].map(s => `<button data-shift="${s}" aria-pressed="${t.shift === s}">${['1st', '2nd', '3rd'][s - 1]}</button>`).join('')}
      <span>${M.SHIFTS[t.shift].label}</span></div>` : ''}
-   <p class="fresh ${cls}">${txt}</p></header><main></main>`;
+   <p class="fresh ${cls}">${txt}</p></header>${S.live && S.tab === 'board' ? totals() : ''}<main></main>`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { if (S.tab !== b.dataset.tab) show(b.dataset.tab); });
   const main = app.querySelector('main');
   if (S.tab === 'board') {
@@ -122,6 +122,15 @@ function render() {
   } else ({ products, people, check })[S.tab](main);
   if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
   const w = app.querySelector('.wrap'); if (w && scroll) w.scrollTop = scroll;
+}
+
+// ---------- live totals ----------
+function totals() {
+  try {
+    const x = M.liveTotals(S.data.built, nowWall()), nth = s => ['1st', '2nd', '3rd'][s - 1];
+    const one = (h, what, r) => `<div><h2>${h}</h2><p class="v">${n0(r.pounds)}${r.missing ? '<span title="Some products have no weight in Master data yet">+</span>' : ''}<small>lb</small></p><p class="d">${what}, ${r.pallets} ${r.pallets === 1 ? 'pallet' : 'pallets'}</p></div>`;
+    return `<section class="totals" aria-label="Total pounds, all presses">${one('This shift', `${nth(x.shift.shift)} shift`, x.shift)}${one('Today', `${longDate(x.day.date)}, all shifts`, x.day)}${one('Past shift', `${nth(x.past.shift)} shift${x.past.date === x.shift.date ? '' : ` ${longDate(x.past.date)}`}`, x.past)}</section>`;
+  } catch (e) { console.error(e); return ''; } // the presses still show
 }
 
 // ---------- the four presses ----------

@@ -158,3 +158,12 @@ test('on an open sheet a pallet counts once its finished cases are in, not when 
 test('the board says 5 minutes while sheets are being saved and 30 when it is quiet', () => {
   const now = M.wall(at(D, '12:00')); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:30') }], now), 5); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:10') }], now), 30); assert.equal(M.refreshEvery([], now), 30);
 });
+
+test('the live header adds up all presses for this shift, the day so far and the shift before', () => {
+  const Y = '2026-12-21', s = (press, employee, date, from, times) => sheet({ press, employee, created_at: at(date, from), submitted_at: at(date, times[times.length - 1]), times });
+  const b = M.buildPallets([s(3, 'Ann', D, '07:00', ['08:00', '09:00']), s(1, 'Ann', D, '07:00', ['08:00']), s(3, 'Bob', D, '15:00', ['16:00']), s(3, 'Bob', Y, '15:00', ['16:00', '17:00'])], products, staff);
+  const x = M.liveTotals(b, M.wall(at(D, '18:00')));
+  assert.deepEqual([x.shift.shift, x.shift.pounds, x.shift.pallets], [2, 1000, 1]); assert.deepEqual([x.day.date, x.day.pounds, x.day.pallets], [D, 4000, 4]); assert.deepEqual([x.past.shift, x.past.pounds], [1, 3000]);
+  const night = M.liveTotals(b, M.wall(at('2026-12-23', '02:00'))); assert.deepEqual([night.shift.shift, night.shift.date, night.day.pounds, night.past.shift], [3, D, 4000, 2], 'after midnight it is still the same production day');
+  const first = M.liveTotals(b, M.wall(at(D, '09:30'))); assert.deepEqual([first.past.date, first.past.shift, first.past.pounds, first.shift.pallets], [Y, 3, 0, 3]);
+});
