@@ -12,6 +12,7 @@ export const SHIFTS = {
 };
 const DAY = 1440;
 const MIN_COVERAGE = 0.75; // below this share of pallets with targets, a press gets no percentages
+const HIGH = 1.5; // a shift score above this is marked: usually a wrong quantity, time or target
 const GRACE = 90; // minutes an operator may start early or stay late before the clock decides the shift
 
 const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -36,6 +37,7 @@ const num = x => (x === null || x === undefined || x === '' || Number.isNaN(+x) 
 export const unitWord = mode => (mode === 'Pounds' ? 'lb' : mode === 'Units' ? 'units' : 'cases');
 // Array.prototype.at is missing on tablets with a browser from before mid-2021.
 const lastOf = a => (a && a.length ? a[a.length - 1] : undefined);
+const plain = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const pos = x => { const n = num(x); return n !== null && n > 0 ? n : null; };
 
 // ---------- 1. When was each pallet completed? ----------
@@ -156,14 +158,27 @@ export function buildPallets(sheets, products, employees, overrides = new Map())
       if (!tg.cph || !tg.fill) rec.flags.add('targets');
       rec.pallets++; rec.qty += q; rec.lbs += lbs ?? 0;
       if (!excluded && s.press) pallets.push({
-        sheet: s, person: place.person, press: s.press, date: place.date, shift: place.shift, t, flag, qty: q, mode: s.measurement_mode,
+        sheet: s, rec, row: i, marks: [], person: place.person, press: s.press, date: place.date, shift: place.shift, t, flag, qty: q, mode: s.measurement_mode,
         item: inc.item_code, pallet: inc.pallet_id, product, lbs, ...tg, heads: pos(s.headcount),
       });
     });
     rec.first = Math.min(...times.map(x => x.t ?? Infinity)); rec.last = lastKnown;
     info.push(rec);
   }
+  markDoubts(pallets);
   return { pallets, info };
+}
+// Marks entries that are probably mistakes. They still count: a person decides, by correcting or leaving out the sheet.
+function markDoubts(pallets) {
+  const groups = key => { const m = new Map(); for (const p of pallets) { const k = key(p); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(p); } return m.values(); };
+  const mark = (p, flag) => { p.marks.push(flag); p.rec.flags.add(flag); };
+  // More than three times the usual pallet of that item, once there are enough pallets to know what is usual.
+  for (const list of groups(p => `${itemKey(p.item)}|${unitWord(p.mode)}`)) {
+    if (list.length < 5) continue;
+    const usual = median(list.map(p => p.qty)); for (const p of list) if (usual > 0 && p.qty > 3 * usual) mark(p, 'quantity');
+  }
+  // The same pallet ID, item and quantity twice. Short IDs (1, 2, 3...) start over on every sheet, so they say nothing.
+  for (const list of groups(p => { const id = plain(p.pallet); return id.length >= 4 && `${id}|${itemKey(p.item)}|${p.qty}`; })) if (list.length > 1) for (const p of list) mark(p, 'duplicate');
 }
 
 // Minutes between refreshes, by the same rule as the server's timer (006_pace.sql).
@@ -172,14 +187,13 @@ export const refreshEvery = (sheets, now) => (sheets.some(s => wall(s.updated_at
 // ---------- Runs ----------
 // One run = one product on one PO, even when it is split over several sheets.
 // A PO with more than three products (mixed juice loads) counts as a single run.
-const poKey = s => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const productName = p => p.product?.description || p.product?.item_code || itemKey(p.item) || '';
 export function splitRuns(list) {
   const kinds = new Map();
-  for (const p of list) { const k = poKey(p.sheet.po); if (!kinds.has(k)) kinds.set(k, new Set()); kinds.get(k).add(productName(p)); }
+  for (const p of list) { const k = plain(p.sheet.po); if (!kinds.has(k)) kinds.set(k, new Set()); kinds.get(k).add(productName(p)); }
   const runs = new Map();
   for (const p of list) { // list is in time order, so runs keep their order (and color) as new ones start
-    const po = poKey(p.sheet.po), many = kinds.get(po).size > 3, key = `${po}|${many ? '*' : productName(p)}`;
+    const po = plain(p.sheet.po), many = kinds.get(po).size > 3, key = `${po}|${many ? '*' : productName(p)}`;
     let r = runs.get(key);
     if (!r) runs.set(key, r = { index: runs.size, name: productName(p), items: many ? kinds.get(po).size : 1, named: !!p.product?.description, po: String(p.sheet.po ?? '').trim(), customer: p.product?.customer || String(p.sheet.customer ?? '').trim(), pallets: 0, qty: 0, lbs: 0, lbsMissing: false, covered: 0, first: p.t, last: p.t, mode: p.mode });
     r.pallets++; r.qty += p.qty; r.lbs += p.lbs ?? 0; r.last = p.t;
@@ -192,6 +206,8 @@ export function splitRuns(list) {
 
 // ---------- 5. One press, one shift ----------
 // Hours counted: first sheet opened to last completed pallet, less the breaks and lunch recorded in that time.
+// A sheet is often opened after its first pallet was started, so that pallet never counts as
+// faster than the press ran for the rest of the shift (or than its target, if the press ran slower or has nothing else yet).
 // Breaks and lunch the press recorded for the shift, as [from, to] wall minutes without overlaps.
 // Each one is deducted with a few minutes on top, to leave and come back. Two taken back to back both get them.
 const BREAK_ALLOWANCE = 3;
@@ -210,7 +226,7 @@ export function breakTimes(breaks, press, date, shift) {
 }
 const onBreak = (spans, a, b) => spans.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
 
-export function pressShift({ pallets, info, breaks }, press, date, shift, now = Infinity) {
+export function pressShift({ pallets, info, breaks, asOf }, press, date, shift, now = Infinity) {
   const A = shiftStart(date, shift), B = shiftEnd(date, shift);
   const { rows, spans } = breakTimes(breaks, press, date, shift), worked = (a, b) => Math.max(0, b - a - onBreak(spans, a, b)) / 60;
   const list = pallets.filter(p => p.press === press && p.date === date && p.shift === shift).sort((a, b) => a.t - b.t);
@@ -224,31 +240,40 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
   const open = mine.filter(r => r.sheet.status === 'Draft').sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   const newest = open || [...mine].sort((a, b) => wall(b.sheet.created_at) - wall(a.sheet.created_at))[0];
   if (newest) out.latest = { ...pick(newest.sheet, ['customer', 'po', 'headcount', 'employee']), item: lastOf(newest.sheet.incoming)?.item_code, open: newest === open, person: newest.person };
-  for (const b of out.buckets) { b.hours = worked(b.a, b.b); b.breaks = [...new Set(rows.filter(r => r.a < b.b && r.b > b.a).map(r => r.kind))]; }
+  const measure = b => { b.hours = worked(b.a, b.b); b.breaks = [...new Set(rows.filter(r => r.a < b.b && r.b > b.a).map(r => r.kind))]; };
+  out.buckets.forEach(measure);
   if (!list.length) return out;
 
   out.runs = splitRuns(list);
   const first = list[0], run = Math.min(...mine.map(r => wall(r.sheet.created_at)));
   let start = run;
-  if (run >= first.t) { // the sheet was opened after its first pallet came out
-    const est = first.lbs && first.cph && first.fill ? (first.lbs / (first.cph * first.fill)) * 60
-      : list.length > 1 ? median(list.slice(1).map((p, i) => p.t - list[i].t)) : 0;
-    start = first.t - est;
+  if (targetHours(first)) {
+    let target = 0, took = 0;
+    list.slice(1).forEach((p, i) => { if (targetHours(p) !== null) { target += targetHours(p); took += worked(list[i].t, p.t); } });
+    const pace = took > 0 ? Math.min(HIGH, Math.max(1, target / took)) : 1;
+    start = Math.min(run, first.t - targetHours(first) / pace * 60);
   }
+  else if (run >= first.t) start = first.t - (list.length > 1 ? median(list.slice(1).map((p, i) => p.t - list[i].t)) : 0); // opened after its first pallet came out
   if (first.t > A) start = Math.max(start, A);
   out.start = start; out.end = lastOf(list).t; out.hours = worked(start, out.end); out.breakHours = (out.end - start) / 60 - out.hours;
 
+  // Work before the start or after the end of the shift belongs to the first or last bar, so that bar covers its time too.
+  const early = out.buckets[0], late = lastOf(out.buckets);
+  if (first.t < A) { early.a = Math.min(A, start); measure(early); }
+  if (out.end > B) { late.b = out.end; measure(late); }
+
   let prev = start, tgtH = 0, covH = 0, covLb = 0, cycles = 0, tgtLab = 0, actLab = 0;
   for (const p of list) {
-    const h = worked(prev, p.t); prev = Math.max(prev, p.t);
+    const h = worked(prev, p.t), before = prev; prev = Math.max(prev, p.t);
     if (p.mode === 'Units') out.units += p.qty; else if (p.mode !== 'Pounds') out.cases += p.qty;
     if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, p.mode === 'Units' ? 'lbs per unit' : 'lbs per case'); } else out.pounds += p.lbs;
     const b = out.buckets.find(x => p.t < x.b) || lastOf(out.buckets);
     if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0, lbs: 0, cycles: 0, openLbs: 0, noLbs: 0 });
     const part = b.parts.get(p.run);
+    if (!b.pallets) b.from = targetHours(p) ? Math.min(b.a, Math.max(before, p.t - targetHours(p) * 60)) : null; // when the hour's first pallet was started
     b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.modes.add(p.mode); b.qty += p.qty;
-    if (p.lbs !== null && p.cph && p.fill) {
-      const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
+    if (targetHours(p) !== null) {
+      const th = targetHours(p), heads = p.heads ?? p.labor;
       tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
       b.covered++; b.tgtH += th; part.tgtH += th; part.lbs += p.lbs; part.cycles += p.lbs / p.fill; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
       if (p.labor && heads) {
@@ -263,19 +288,22 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
     if (p.flag) out.flags.add(p.flag);
   }
   if (out.hours > 0 && !(out.lbsMissing && !out.pounds)) out.lbsPerHour = out.pounds / out.hours;
-  out.coverage = out.pallets ? list.filter(p => p.lbs !== null && p.cph && p.fill).length / list.length : null;
+  out.coverage = out.pallets ? list.filter(p => targetHours(p) !== null).length / list.length : null;
   if (tgtH > 0 && out.coverage >= MIN_COVERAGE) {
     out.targetLbsPerHour = covLb / tgtH; out.targetCyclesPerHour = cycles / tgtH;
-    if (covH > 0) { out.efficiency = tgtH / covH; out.cyclesPerHour = cycles / covH; }
+    if (covH > 0) { out.efficiency = tgtH / covH; out.cyclesPerHour = cycles / covH; if (out.efficiency > HIGH) out.flags.add('high'); }
     if (out.coverage === 1) out.targetPounds = out.targetLbsPerHour * out.hours;
   }
   if (actLab > 0 && out.coverage >= MIN_COVERAGE) out.laborPct = tgtLab / actLab;
+  const seen = Math.min(now, Math.max(asOf ?? Infinity, out.end)); // later than the last refresh nothing is known yet
   for (const b of out.buckets) {
+    b.now = now >= b.a && now < b.b; b.future = now < b.a;
+    // The hour in progress: from the start of its first pallet until now. Without a target that start is unknown, so at least 15 minutes.
+    if (b.now && b.pallets) b.hours = b.from === null ? Math.max(.25, worked(b.a, seen)) : worked(b.from, seen);
     const h = b.hours;
-    if (!(h > 0)) { b.now = now >= b.a && now < b.b; b.future = now < b.a; continue; } // the whole slot was a break
+    if (!(h > 0)) continue; // the whole slot was a break
     for (const x of b.parts.values()) x.efficiency = x.tgtH / h; // each run's share of the hour's bar
     b.known = b.tgtH / h;
-    b.now = now >= b.a && now < b.b; b.future = now < b.a;
     b.lbsPerHour = b.pallets && !(b.missing && !b.lbs) ? b.lbs / h : null;
     if (b.tgtH > 0 && b.covered === b.pallets) { // a half-covered hour would look worse than it was
       b.target = b.covLb / b.tgtH; b.efficiency = b.tgtH / h; b.cyclesPerHour = b.cycles / h; b.targetCycles = b.cycles / b.tgtH;
@@ -309,6 +337,8 @@ export function hourBars(r, view) {
   });
   return { view, ref, hours, target: known.length && known.every(x => Math.abs(x - known[0]) < 1e-6) ? known[0] : known.length ? null : all, top: Math.max(1, ...hours.map(x => Math.max(x.height, x.line || 0) / ref)) };
 }
+// Hours a pallet takes at target, or null without a weight or targets.
+function targetHours(p) { return p.lbs !== null && p.cph && p.fill ? p.lbs / (p.cph * p.fill) : null; }
 const pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
 function need(out, p, what) {
   const k = p.product?.item_code || itemKey(p.item) || '(blank)'; // a matched typo points to its main product

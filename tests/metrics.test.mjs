@@ -159,6 +159,56 @@ test('the board says 5 minutes while sheets are being saved and 30 when it is qu
   const now = M.wall(at(D, '12:00')); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:30') }], now), 5); assert.equal(M.refreshEvery([{ updated_at: at(D, '11:10') }], now), 30); assert.equal(M.refreshEvery([], now), 30);
 });
 
+// In these, 160 cases of A1 on press 3 are 4,000 lb: exactly one hour at target.
+test('opening the sheet late does not raise the score', () => {
+  const go = open => run([sheet({ created_at: at(D, open), submitted_at: at(D, '09:10'), times: ['08:00', '09:00'], q: [160, 160] })]);
+  for (const open of ['07:00', '07:30', '07:50', '07:59', '08:00', '08:05']) near(go(open).efficiency, 1);
+  near(go('06:30').efficiency, .8); // two target hours in two and a half: a slow first pallet still counts in full
+  near(run([sheet({ created_at: at(D, '07:30'), submitted_at: at(D, '11:10'), times: ['08:00', '11:00'], items: ['ZZ', 'ZZ'] })]).hours, 3.5); // no target: as opened
+});
+test('a press running faster than target keeps its score above 100%, first pallet included', () => {
+  const go = (open, times = ['08:00', '08:50', '09:40']) => run([sheet({ created_at: at(D, open), submitted_at: at(D, '10:10'), times, q: times.map(() => 160) })]).efficiency; // an hour of work every 50 minutes
+  for (const open of ['07:10', '07:30', '07:59', '08:00', '08:05']) near(go(open), 1.2);
+  near(go('07:50', ['08:00', '08:01', '08:02']), 3 / (42 / 60)); // times caught up from paper say nothing about pace: the first pallet gets 150% at most
+});
+test('the hour in progress is measured on the time worked so far', () => {
+  const s = sheet({ status: 'Draft', created_at: at(D, '07:00'), submitted_at: null, updated_at: at(D, '08:30'), times: ['07:20', '07:40', '08:00', '08:20'], q: Array(4).fill(160 / 3) }); // 20-minute pallets, on pace
+  const hour = (now, extra = {}, x = s) => M.pressShift({ ...M.buildPallets([x], products, staff), ...extra }, 3, D, 1, M.wall(at(D, now))).buckets[2];
+  const b = hour('08:20'); assert.equal(b.now, true); near(b.efficiency, 1); near(b.lbsPerHour, 4000); near([...b.parts.values()][0].efficiency, 1); // 7:40 to 8:20
+  near(hour('08:50').efficiency, 40 / 70); // stopped since 8:20: it falls
+  near(hour('08:50', { asOf: M.wall(at(D, '08:20')) }).efficiency, 1); // nothing was read after 8:20, so nothing is held against the press
+  near(hour('09:30').efficiency, 40 / 60); // once the hour is over it is a full hour again
+  const slow = { ...s, incoming: s.incoming.slice(0, 2), finished: [s.finished[0], { ...s.finished[1], completion_time: '08:05:00' }] };
+  near(hour('08:05', {}, slow).efficiency, 1); // finished 5 minutes into the hour, 20 minutes of work: not 400%
+  near(hour('08:35', { breaks: [{ press: 3, shift: 1, shift_date: D, kind: 'Break', minutes: 12, started_at: at(D, '08:20') }] }).efficiency, 1); // 15 minutes of break come out
+});
+test('work before the start or after the end of a shift stretches the first or last bar', () => {
+  const late = run([sheet({ created_at: at(D, '12:50'), submitted_at: at(D, '15:55'), times: ['13:50', '14:50', '15:50'], q: [160, 160, 160] })]), last = late.buckets[8];
+  assert.equal(late.buckets.length, 9); assert.equal(M.clock(last.b), '3:50 PM'); near(last.hours, 11 / 6); near(last.efficiency, 2 / (11 / 6));
+  const early = run([sheet({ created_at: at(D, '05:00'), submitted_at: at(D, '06:40'), times: ['05:45', '06:30'], q: [120, 120] })]), first = early.buckets[0];
+  assert.equal(M.clock(first.a), '5:00 AM'); near(first.hours, 2); near(first.efficiency, .75);
+  const lunch = M.pressShift({ ...M.buildPallets([sheet({ created_at: at(D, '12:50'), submitted_at: at(D, '15:55'), times: ['13:50', '15:50'], q: [160, 160] })], products, staff), breaks: [{ press: 3, shift: 1, shift_date: D, kind: 'Break', minutes: 15, started_at: at(D, '14:40') }] }, 3, D, 1).buckets[8];
+  near(lunch.hours, 11 / 6 - .3); assert.deepEqual(lunch.breaks, ['Break']);
+});
+test('a quantity far above the usual for its item is marked, and still counted', () => {
+  const T = ['07:00', '08:00', '09:00', '10:00', '11:00'], go = q => run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '11:10'), times: T, q })]);
+  const r = go([160, 160, 1600, 160, 40]); assert.ok(r.flags.has('quantity')); assert.equal(r.pounds, 53000);
+  assert.equal(go([160, 160, 400, 160, 40]).flags.has('quantity'), false, 'a big or a part pallet is fine');
+});
+test('the same pallet entered twice is marked on both sheets', () => {
+  const s = (id, o = {}) => { const x = sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '07:10'), times: ['07:00'], q: [160], ...o }); x.incoming[0].pallet_id = id; return x; };
+  const marks = (a, b, ov) => M.buildPallets([a, b], products, staff, ov).info.map(r => r.flags.has('duplicate'));
+  assert.deepEqual(marks(s('LP-1001'), s('lp 1001')), [true, true]);
+  assert.deepEqual(marks(s('LP-1001'), s('LP-1001', { q: [80] })), [false, false], 'a pallet split over two sheets');
+  assert.deepEqual(marks(s('LP-1001'), s('LP-1001', { items: ['B2'] })), [false, false]);
+  assert.deepEqual(marks(s('1'), s('1')), [false, false], 'pallets numbered 1, 2, 3 on every sheet');
+  const a = s('LP-1001'), b = s('LP-1001'); assert.deepEqual(marks(a, b, new Map([[b.id, { excluded: true }]])), [false, false], 'one of them left out');
+});
+test('a score no press can reach is marked', () => {
+  const go = q => run([sheet({ created_at: at(D, '06:00'), submitted_at: at(D, '08:10'), times: ['07:00', '08:00'], q: [160, q] })]).flags.has('high');
+  assert.equal(go(1600), true); assert.equal(go(200), false);
+});
+
 test('the live header adds up all presses for this shift, the day so far and the shift before', () => {
   const Y = '2026-12-21', s = (press, employee, date, from, times) => sheet({ press, employee, created_at: at(date, from), submitted_at: at(date, times[times.length - 1]), times });
   const b = M.buildPallets([s(3, 'Ann', D, '07:00', ['08:00', '09:00']), s(1, 'Ann', D, '07:00', ['08:00']), s(3, 'Bob', D, '15:00', ['16:00']), s(3, 'Bob', Y, '15:00', ['16:00', '17:00'])], products, staff);
