@@ -167,3 +167,17 @@ test('the live header adds up all presses for this shift, the day so far and the
   const night = M.liveTotals(b, M.wall(at('2026-12-23', '02:00'))); assert.deepEqual([night.shift.shift, night.shift.date, night.day.pounds, night.past.shift], [3, D, 4000, 2], 'after midnight it is still the same production day');
   const first = M.liveTotals(b, M.wall(at(D, '09:30'))); assert.deepEqual([first.past.date, first.past.shift, first.past.pounds, first.shift.pallets], [Y, 3, 0, 3]);
 });
+
+test('charts in pounds and cycles: a bar over its target is the hour efficiency, and mixed hours use the target of the mix', () => {
+  const r = run([sheet({ created_at: at(D, '07:00'), submitted_at: at(D, '10:00'), times: ['07:30', '07:50', '08:20', '08:40'], items: ['A1', 'A1', 'A1', 'B2'] })]);
+  const [e, l, c] = ['eff', 'lbs', 'cyc'].map(v => M.hourBars(r, v)); // A1: 1,000 lb a pallet, 8 x 500. B2: 400 lb, 5 x 400.
+  assert.equal(l.hours[1].value, 2000); assert.equal(l.hours[1].own, 4000); assert.equal(c.hours[1].value, 4); assert.equal(c.hours[1].own, 8);
+  near(l.hours[2].own / (1400 / (0.25 + 0.2)), 1); near(c.hours[2].own, 3 / (0.25 + 0.2)); assert.equal(l.target, null, 'no single target'); assert.equal(l.hours[2].parts.length, 2);
+  for (const v of [l, c]) for (const i of [1, 2]) near(v.hours[i].value / v.hours[i].own, r.buckets[i].efficiency);
+  near(e.hours[2].height, r.buckets[2].efficiency); assert.equal(l.hours[0].line, 4000, 'the line starts with the first target'); assert.equal(l.hours[5].line, l.hours[2].own, 'and carries on'); assert.equal(l.hours[5].own, null);
+});
+test('charts: pallets without a target or a weight are drawn as open, never as a score', () => {
+  const r = run([sheet({ created_at: at(D, '07:00'), submitted_at: at(D, '08:00'), times: ['07:20', '07:40'], items: ['A1', 'ZZ'] })]);
+  for (const v of ['eff', 'lbs', 'cyc']) { const h = M.hourBars(r, v).hours[1]; assert.deepEqual(h.parts.map(p => p.open), [false, true]); assert.equal(h.b.efficiency, null); assert.ok(h.parts[1].size > 0); }
+  const none = M.hourBars(run([]), 'lbs'); assert.equal(none.hours.length, 9); assert.ok(none.top >= 1 && none.hours.every(h => h.line === null));
+});

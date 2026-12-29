@@ -16,6 +16,7 @@ This repository is public so the site can be hosted. Never commit passwords, cus
 - **Efficiency**: target press hours ÷ hours run, where target press hours = pounds ÷ (lbs per cycle × cycles per hour), summed over products.
 - **Lbs/labor hr %**: target labor hours ÷ actual labor hours. A blank headcount uses the product's labor target and is marked as estimated.
 - **Bars** show efficiency by hour, colored by run, on one scale for all four presses with a 100% line. Striped blocks are pallets whose product has no targets yet: they are drawn at a fixed height and are not a score.
+- **Chart switch**: Efficiency, Pounds (lbs per hour) or Cycles (per hour, estimated). In all three, a bar over its target line is that hour's efficiency. The line steps when the product changes; an hour with two products uses the target of that mix. The choice is kept on each device.
 - **Runs**: one product on one PO, even over several sheets. A PO with more than three products counts as one run.
 - **Missing targets**: a press gets no percentages until at least 75% of its pallets have targets, and an hour gets none until all of its pallets do.
 - **Cycles per hour** is an estimate (pounds ÷ lbs per cycle). The sheets do not record cycles.

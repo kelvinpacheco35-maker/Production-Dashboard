@@ -244,19 +244,19 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
     if (p.mode === 'Units') out.units += p.qty; else if (p.mode !== 'Pounds') out.cases += p.qty;
     if (p.lbs === null) { out.lbsMissing += p.qty; need(out, p, p.mode === 'Units' ? 'lbs per unit' : 'lbs per case'); } else out.pounds += p.lbs;
     const b = out.buckets.find(x => p.t < x.b) || lastOf(out.buckets);
-    if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0 });
+    if (!b.parts.has(p.run)) b.parts.set(p.run, { run: p.run, tgtH: 0, noTarget: 0, efficiency: 0, lbs: 0, cycles: 0, openLbs: 0, noLbs: 0 });
     const part = b.parts.get(p.run);
     b.pallets++; b.lbs += p.lbs ?? 0; if (p.lbs === null) b.missing = true; b.modes.add(p.mode); b.qty += p.qty;
     if (p.lbs !== null && p.cph && p.fill) {
       const th = p.lbs / (p.cph * p.fill), heads = p.heads ?? p.labor;
       tgtH += th; covH += h; covLb += p.lbs; cycles += p.lbs / p.fill;
-      b.covered++; b.tgtH += th; part.tgtH += th; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
+      b.covered++; b.tgtH += th; part.tgtH += th; part.lbs += p.lbs; part.cycles += p.lbs / p.fill; b.cycles += p.lbs / p.fill; b.covLb += p.lbs;
       if (p.labor && heads) {
         tgtLab += th * p.labor; actLab += h * heads; b.tgtLab += th * p.labor; b.heads.push(heads);
         if (!p.heads) { out.laborEstimated = true; b.laborEstimated = true; }
       } else if (!p.labor) need(out, p, 'labor target');
     } else {
-      part.noTarget++;
+      part.noTarget++; if (p.lbs === null) part.noLbs++; else part.openLbs += p.lbs;
       if (!p.cph) need(out, p, `cycles/hr (${out.vessel}L)`);
       if (!p.fill) need(out, p, `lbs/cycle (${out.vessel}L)`);
     }
@@ -278,12 +278,36 @@ export function pressShift({ pallets, info, breaks }, press, date, shift, now = 
     b.now = now >= b.a && now < b.b; b.future = now < b.a;
     b.lbsPerHour = b.pallets && !(b.missing && !b.lbs) ? b.lbs / h : null;
     if (b.tgtH > 0 && b.covered === b.pallets) { // a half-covered hour would look worse than it was
-      b.target = b.covLb / b.tgtH; b.efficiency = b.tgtH / h; b.cyclesPerHour = b.cycles / h;
+      b.target = b.covLb / b.tgtH; b.efficiency = b.tgtH / h; b.cyclesPerHour = b.cycles / h; b.targetCycles = b.cycles / b.tgtH;
       if (b.heads.length) b.laborPct = b.tgtLab / (h * (b.heads.reduce((x, y) => x + y, 0) / b.heads.length));
     }
   }
   for (const r of mine) for (const f of r.flags) out.flags.add(f);
   return out;
+}
+// What the hourly bars show: 'eff' (share of target), 'lbs' (pounds per hour) or 'cyc' (cycles per hour, estimated).
+// A bar ÷ its target is the hour's efficiency in all three. An hour with two products has the target of that mix; an hour
+// without one of its own takes the target of the hour before it, so the line runs across the shift.
+export const OPEN_SHARE = 0.3; // pallets that cannot be measured yet are drawn at this share of the target
+export function hourBars(r, view) {
+  const key = { lbs: 'target', cyc: 'targetCycles' }[view], all = { lbs: r.targetLbsPerHour, cyc: r.targetCyclesPerHour }[view];
+  const known = key ? r.buckets.map(b => b[key]).filter(x => x > 0) : [1];
+  const seen = r.buckets.map(b => (b.hours > 0 ? (view === 'lbs' ? b.lbs / b.hours : view === 'cyc' ? b.cycles / b.hours : b.known) : 0));
+  const ref = Math.max(...known, all || 0) || Math.max(...seen) || 1;
+  let line = known[0] ?? all ?? null;
+  const hours = r.buckets.map((b, i) => {
+    const h = b.hours, own = key ? b[key] : 1, parts = []; if (own > 0) line = own;
+    if (h > 0) for (const x of [...b.parts.values()].sort((p, q) => p.run - q.run)) {
+      const size = view === 'lbs' ? x.lbs / h : view === 'cyc' ? x.cycles / h : x.efficiency;
+      if (size > 0) parts.push({ run: x.run, size, open: false });
+    }
+    if (h > 0) {
+      const lacking = [...b.parts.values()].filter(x => x.noTarget).sort((p, q) => p.run - q.run);
+      for (const x of lacking) parts.push({ run: x.run, open: true, size: view === 'lbs' && x.openLbs && !x.noLbs ? x.openLbs / h : (OPEN_SHARE * ref) / lacking.length });
+    }
+    return { b, parts, line, own: b.pallets && own > 0 ? own : null, value: seen[i], height: parts.reduce((n, x) => n + x.size, 0) };
+  });
+  return { view, ref, hours, target: known.length && known.every(x => Math.abs(x - known[0]) < 1e-6) ? known[0] : known.length ? null : all, top: Math.max(1, ...hours.map(x => Math.max(x.height, x.line || 0) / ref)) };
 }
 const pick = (o, k) => Object.fromEntries(k.map(x => [x, o[x]]));
 function need(out, p, what) {
@@ -295,7 +319,7 @@ export function makeBuckets(A, B) {
   const list = [];
   for (let a = A; a < B; a += 60) {
     const b = Math.min(a + 60, B);
-    list.push({ a, b, hours: (b - a) / 60, breaks: [], parts: new Map(), modes: new Set(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, efficiency: null, cyclesPerHour: null, laborPct: null });
+    list.push({ a, b, hours: (b - a) / 60, breaks: [], parts: new Map(), modes: new Set(), known: 0, pallets: 0, covered: 0, qty: 0, lbs: 0, covLb: 0, tgtH: 0, cycles: 0, tgtLab: 0, heads: [], missing: false, laborEstimated: false, lbsPerHour: null, target: null, targetCycles: null, efficiency: null, cyclesPerHour: null, laborPct: null });
   }
   return list;
 }

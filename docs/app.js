@@ -11,6 +11,7 @@ const box = { get(k) { try { return localStorage.getItem(k); } catch { return th
 const S = {
   tab: 'board', live: true, date: null, shift: null, token: box.get('view'), admin: box.get('admin'),
   data: null, skew: 0, loadedAt: 0, problem: null,
+  chart: ['eff', 'lbs', 'cyc'].includes(box.get('chart')) ? box.get('chart') : 'eff',
   filter: { q: '', need: false }, days: 7, flagged: false, open: new Set(),
 };
 const nowWall = () => M.wall(Date.now() + S.skew);
@@ -110,7 +111,8 @@ function render() {
    ${S.tab === 'board' ? `<div class="when" role="group" aria-label="Shift shown"><button data-live aria-pressed="${S.live}">Live</button>
      <input type="date" id="date" aria-label="Date" value="${t.date}" max="${M.wallToDate(nowWall())}">
      ${[1, 2, 3].map(s => `<button data-shift="${s}" aria-pressed="${t.shift === s}">${['1st', '2nd', '3rd'][s - 1]}</button>`).join('')}
-     <span>${M.SHIFTS[t.shift].label}</span></div>` : ''}
+     <span>${M.SHIFTS[t.shift].label}</span></div>
+     <div class="when pick" role="group" aria-label="What the charts show"><span>Charts</span>${Object.entries(CHARTS).map(([k, c]) => `<button data-chart="${k}" aria-pressed="${S.chart === k}">${c.button}</button>`).join('')}</div>` : ''}
    <p class="fresh ${cls}">${txt}</p></header>${S.live && S.tab === 'board' ? totals() : ''}<main></main>`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { if (S.tab !== b.dataset.tab) show(b.dataset.tab); });
   const main = app.querySelector('main');
@@ -118,6 +120,7 @@ function render() {
     app.querySelector('[data-live]').onclick = () => { S.live = true; show(); };
     app.querySelector('#date').onchange = e => { if (!e.target.value) return; S.live = false; S.shift = t.shift; S.date = e.target.value; show(); };
     app.querySelectorAll('[data-shift]').forEach(b => b.onclick = () => { S.live = false; S.date = t.date; S.shift = +b.dataset.shift; show(); });
+    app.querySelectorAll('[data-chart]').forEach(b => b.onclick = () => { S.chart = b.dataset.chart; box.set('chart', S.chart); render(); });
     try { board(main, t); } catch (e) { console.error(e); main.className = 'page'; main.innerHTML = `<h2>The presses could not be shown</h2><p class="lead">Update the browser on this device, or open the dashboard in Chrome. Details: ${esc(e.message)}</p>`; }
   } else ({ products, people, check })[S.tab](main);
   if (keep) document.getElementById(keep)?.focus({ preventScroll: true });
@@ -143,13 +146,13 @@ function mark(x) {
 const hourName = b => { const h = w => ((Math.floor(w / 60) % 24) + 24) % 24, f = w => { const m = w % 60; return `${h(w) % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}`; }; return `${f(b.a)}–${f(b.b)}`; };
 function board(main, t) {
   const now = nowWall(), shown = [1, 2, 3, 4].map(p => M.pressShift(S.data.built, p, t.date, t.shift, now));
-  // Every press uses the same scale, so a bar means the same thing everywhere.
-  const top = Math.min(2, Math.max(1.1, ...shown.flatMap(r => r.buckets.map(b => b.known + (b.covered < b.pallets ? NO_TARGET : 0))))) * 1.14;
+  // Every press uses the same scale against its target, so a bar's height means the same thing everywhere.
+  const bars = shown.map(r => M.hourBars(r, S.chart)), top = Math.min(2, Math.max(1.1, ...bars.map(x => x.top))) * 1.14;
   main.className = 'board';
-  main.innerHTML = shown.map(r => press(r, now, top)).join('');
+  main.innerHTML = shown.map((r, i) => press(r, now, bars[i], top)).join('');
   main.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { if (b.dataset.go === 'products') S.filter = { q: b.dataset.q || '', need: false }; show(b.dataset.go); });
 }
-const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'], REST = '#7d858e', NO_TARGET = 0.3;
+const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'], REST = '#7d858e';
 const colorOf = i => COLORS[i] || REST;
 function runName(r) {
   if (r.items > 1) return `${r.customer}, ${r.items} items, PO ${r.po}`;
@@ -158,7 +161,12 @@ function runName(r) {
   return `${name}, ${same || !r.customer ? '' : r.customer + ' '}PO ${r.po || 'missing'}`;
 }
 const runTotal = r => (r.mode === 'Pounds' || !r.lbsMissing ? `${n0(r.lbs)} lb` : `${n0(r.qty)} ${M.unitWord(r.mode)}`);
-function press(r, now, top) {
+const CHARTS = {
+  eff: { button: 'Efficiency', name: 'Efficiency', show: pct0, unit: '' },
+  lbs: { button: 'Pounds', name: 'Lbs/hr', show: n0, unit: ' lb per hour' },
+  cyc: { button: 'Cycles', name: 'Cycles/hr', show: n1, unit: ' cycles per hour' },
+};
+function press(r, now, x4, scale) {
   const L = r.latest, prod = L && M.findProduct(L.item, S.data.products);
   const job = L ? `<b>${esc(prod?.description || L.item || 'No item yet')}</b> ${[L.customer, L.po && `PO ${L.po}`, L.person?.name || L.employee, L.headcount ? `crew of ${L.headcount}` : 'no headcount'].filter(Boolean).map(esc).join(', ')}` : '';
   const head = last => `<div class="phead"><h2>Press ${r.press}</h2><span class="job" title="${esc(job.replace(/<[^>]+>/g, ''))}">${job}</span><span class="last">${last}</span></div>`;
@@ -175,24 +183,28 @@ function press(r, now, top) {
   const tip = x => `${runName(x)}: ${x.pallets} pallets, ${runTotal(x)}, ${M.clock(x.first)} to ${M.clock(x.last)}`;
   const legend = `<ul class="runs" aria-label="Runs this shift">${r.runs.slice(0, COLORS.length).map(x => `<li title="${esc(tip(x))}"><i style="background:${colorOf(x.index)}"></i>${esc(runName(x))} <b>${runTotal(x)}</b></li>`).join('')}${r.runs.length > COLORS.length ? `<li title="${esc(r.runs.slice(COLORS.length).map(tip).join('\n'))}"><i style="background:${REST}"></i>${r.runs.length - COLORS.length} more runs</li>` : ''}</ul>`;
   const pause = b => (b.breaks.length ? `<span class="pause" title="${esc(r.breaks.filter(x => x.a < b.b && x.b > b.a).map(x => `${x.kind === 'Lunch' ? 'Lunch' : 'Break'} at ${M.clock(x.a)}, deducted`).join('\n'))}">${b.breaks.join('<br>')}</span>` : '');
-  const cols = r.buckets.map(b => {
-    if (!b.pallets) return `<div class="col">${pause(b)}</div>`;
-    let y = 0; const parts = [...b.parts.values()].sort((a, c) => a.run - c.run);
-    const seg = (x, size, open) => {
-      const from = y; y = Math.min(y + size, top); const h = y - from; if (h <= 0) return '';
-      return `<div class="seg${b.now ? ' now' : ''}${open ? ' open' : ''}" style="--c:${colorOf(x.run)};bottom:calc(${(from / top) * 100}% + ${from ? 2 : 0}px);height:calc(${(h / top) * 100}% - ${from ? 2 : 0}px)" title="${esc(runName(r.runs[x.run]))}: ${open ? 'no target yet' : pct0(x.efficiency)}"></div>`;
-    };
-    const lacking = parts.filter(x => x.noTarget);
-    const bars = parts.filter(x => x.tgtH).map(x => seg(x, x.efficiency)).join('') + lacking.map(x => seg(x, NO_TARGET / lacking.length, true)).join('');
-    const label = b.efficiency ? (b.now ? '' : mark(b.efficiency)) + pct0(b.efficiency) : b.known ? `${pct0(b.known)}+` : b.hours > 0 ? '<small>No target</small>' : '';
-    return `<div class="col">${pause(b)}${bars}<span class="val" style="bottom:${Math.min(y / top, .9) * 100}%">${label}</span></div>`;
+  const view = CHARTS[x4.view], top = x4.ref * scale, at = v => `${Math.min(v / top, 1) * 100}%`;
+  const cols = x4.hours.map(({ b, parts, line, value }) => {
+    const style = `style="--at:${line ? at(line) : '-9999px'}"`;
+    if (!b.pallets) return `<div class="col" ${style}>${pause(b)}</div>`;
+    let y = 0;
+    const segs = parts.map(x => {
+      const from = y; y = Math.min(y + x.size, top); const h = y - from; if (h <= 0) return '';
+      return `<div class="seg${b.now ? ' now' : ''}${x.open ? ' open' : ''}" style="--c:${colorOf(x.run)};bottom:calc(${(from / top) * 100}% + ${from ? 2 : 0}px);height:calc(${(h / top) * 100}% - ${from ? 2 : 0}px)" title="${esc(runName(r.runs[x.run]))}: ${x.open ? 'no target yet' : view.show(x.size) + view.unit}"></div>`;
+    }).join('');
+    const label = b.efficiency ? (b.now ? '' : mark(b.efficiency)) + view.show(value) : value > 0 ? `${view.show(value)}${b.missing || x4.view !== 'lbs' ? '+' : ''}` : b.hours > 0 ? '<small>No target</small>' : '';
+    return `<div class="col" ${style}>${pause(b)}${segs}<span class="val" style="bottom:${Math.min(y / top, .9) * 100}%">${label}</span></div>`;
   }).join('');
-  const row = (label, cls, f) => `<div class="r l ${cls}">${label}</div>` + r.buckets.map(b => `<div class="r ${cls}${b.now ? ' now' : ''}">${f(b)}</div>`).join('');
+  const row = (label, cls, f) => `<div class="r l ${cls}">${label}</div>` + x4.hours.map(x => `<div class="r ${cls}${x.b.now ? ' now' : ''}">${f(x.b, x)}</div>`).join('');
   const dash = b => (b.pallets ? none : '');
   const pounds = b => { const h = b.hours; return !b.pallets || !(h > 0) ? '' : b.lbs ? n0(b.lbs / h) + (b.missing ? '+' : '') : b.missing ? `${n0(b.qty / h)} ${b.modes.size === 1 && b.modes.has('Units') ? 'un' : b.modes.has('Units') ? 'qty' : 'cs'}` : none; };
-  const chart = `<div class="chart" style="--at:${(1 / top) * 100}%" role="group" aria-label="Efficiency hour by hour"><div class="cap">Efficiency<i style="bottom:${(1 / top) * 100}%">100%</i></div>${cols}`
-    + row('Hour', 'h', hourName) + row('Lbs/hr', 'e', pounds)
-    + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b))) + row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b))) + '</div>';
+  const labor = row('Labor %', 'b', b => (b.laborPct ? pct0(b.laborPct) + (b.laborEstimated ? '*' : '') : dash(b)));
+  const rows = x4.view === 'eff'
+    ? row('Lbs/hr', 'e', pounds) + row('Cycles/hr', 'c', b => (b.cyclesPerHour ? n1(b.cyclesPerHour) : dash(b)))
+    : row('Target', 'e', (b, x) => (x.own ? view.show(x.own) : dash(b))) + row('Efficiency', 'c', b => (b.efficiency ? pct0(b.efficiency) : dash(b)));
+  const mid = x4.target || (x4.hours.find(x => x.own) || {}).own;
+  const cap = mid ? `<i style="bottom:${at(mid)}">${x4.view === 'eff' ? '100%' : `Target${x4.target ? `<br>${view.show(x4.target)}` : ''}`}</i>` : '';
+  const chart = `<div class="chart ${x4.view}" role="group" aria-label="${view.name} hour by hour"><div class="cap">${view.name}${cap}</div>${cols}` + row('Hour', 'h', hourName) + rows + labor + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
   return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
