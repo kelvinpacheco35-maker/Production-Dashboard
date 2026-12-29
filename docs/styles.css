@@ -27,9 +27,23 @@ nav button{border:0;border-radius:0;border-bottom:3px solid transparent;padding:
 nav button[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 .when{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .when button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.pick{gap:0}
+.pick span{color:var(--soft);font-weight:600;margin-right:8px}
+.pick button{border-radius:0;margin-left:-1px}
+.pick button:first-of-type{border-radius:6px 0 0 6px}
+.pick button:last-child{border-radius:0 6px 6px 0}
 .fresh{margin-left:auto;color:var(--soft);font-size:14px;text-align:right}
 .fresh.late{color:var(--bad);font-weight:600}
 
+.totals{display:grid;grid-template-columns:repeat(3,1fr);background:var(--navy);color:#fff}
+.totals>div{padding:9px 20px 10px;min-width:0;border-left:1px solid #46566a}
+.totals>div:first-child{border:0}
+.totals h2{font-size:17px;font-weight:600;color:#d5dde7}
+.totals .v{font-size:clamp(24px,3.4vw,58px);font-weight:700;letter-spacing:-.03em;line-height:1.12;white-space:nowrap}
+.totals .v small{font-size:.42em;font-weight:600;letter-spacing:0;margin-left:.3em;color:#d5dde7}
+.totals .d{font-size:14px;color:#d5dde7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.totals+.board{height:calc(100vh - 185px)}
 .board{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;height:calc(100vh - 59px);min-height:860px}
 .press{display:flex;flex-direction:column;min-width:0;min-height:0;padding:12px 20px 10px}
 .press:nth-child(odd){border-right:1px solid #b9bfc6}
@@ -63,7 +77,7 @@ nav button[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 .runs{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:1px 18px;font-size:13.5px}
 .runs li{display:flex;gap:6px;align-items:center;min-width:0}
 .runs i{width:13px;height:13px;border-radius:3px;flex:none}
-.cap i{position:absolute;right:6px;transform:translateY(50%);font-style:normal;color:var(--ink)}
+.cap i{position:absolute;right:6px;transform:translateY(50%);font-style:normal;color:var(--ink);text-align:right;line-height:1.15}
 .r{font-size:13px;text-align:center;padding:1px 0;white-space:nowrap;display:flex;justify-content:center;align-items:center;gap:4px}
 .r.l{justify-content:flex-start;color:var(--soft);font-weight:600}
 .r.h{font-weight:600;padding-top:4px}
@@ -107,19 +121,25 @@ dialog h2{font-size:20px;margin-bottom:12px}
 dialog input{width:100%;margin:4px 0 14px}
 .two{display:flex;gap:8px;justify-content:flex-end}
 
-@media(max-width:1240px){
+@media(max-width:1320px){
  .press{padding:12px 14px 10px}
  .kpis>div{padding-left:8px}
  .kpis h3{font-size:12px}
  .kpis .v{font-size:1.75vw;gap:4px}
 }
 @media(max-width:1000px){
+ .totals>div{padding:8px 14px}
+ .totals+.board{height:auto}
  .board{grid-template-columns:1fr;grid-template-rows:none;height:auto;min-height:0}
  .press{border-right:0!important;border-bottom:1px solid #b9bfc6;height:520px;padding:12px 14px}
  .fresh{margin-left:0;text-align:left;width:100%}
  .kpis .v{font-size:clamp(20px,3.2vw,26px)}
 }
 @media(max-width:620px){
+ .totals>div{padding:8px 10px}
+ .totals h2{font-size:14px}
+ .totals .v{font-size:min(24px,6vw)}
+ .totals .d{font-size:12px;white-space:normal}
  header.top{padding:8px 12px}
  nav{overflow-x:auto;width:100%}
  nav button{white-space:nowrap}
