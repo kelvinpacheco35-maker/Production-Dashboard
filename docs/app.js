@@ -1,7 +1,7 @@
 import * as M from './metrics.js';
-import { API_URL } from './config.js';
+import * as C from './config.js';
 
-const api = globalThis.DASHBOARD_API || API_URL;
+const api = globalThis.DASHBOARD_API || C.API_URL;
 const app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const n0 = x => Math.round(x).toLocaleString('en-US'), n1 = x => x.toFixed(1), pct = x => `${(x * 100).toFixed(1)}%`, pct0 = x => `${Math.round(x * 100)}%`;
@@ -11,7 +11,7 @@ const box = { get(k) { try { return localStorage.getItem(k); } catch { return th
 const S = {
   tab: 'board', live: true, date: null, shift: null, token: box.get('view'), admin: box.get('admin'),
   data: null, skew: 0, loadedAt: 0, problem: null,
-  chart: ['eff', 'lbs', 'cyc'].includes(box.get('chart')) ? box.get('chart') : 'eff',
+  pulse: null, chart: ['eff', 'lbs', 'cyc'].includes(box.get('chart')) ? box.get('chart') : 'eff',
   filter: { q: '', need: false }, days: 7, flagged: false, open: new Set(),
 };
 const nowWall = () => M.wall(Date.now() + S.skew);
@@ -166,11 +166,14 @@ const CHARTS = {
   lbs: { button: 'Pounds', name: 'Lbs/hr', show: n0, unit: ' lb per hour' },
   cyc: { button: 'Cycles', name: 'Cycles/hr', show: n1, unit: ' cycles per hour' },
 };
+const downFor = start => M.timer(Date.now() + S.skew - start);
 function press(r, now, x4, scale) {
   const L = r.latest, prod = L && M.findProduct(L.item, S.data.products);
   const job = L ? `<b>${esc(prod?.description || L.item || 'No item yet')}</b> ${[L.customer, L.po && `PO ${L.po}`, L.person?.name || L.employee, L.headcount ? `crew of ${L.headcount}` : 'no headcount'].filter(Boolean).map(esc).join(', ')}` : '';
-  const head = last => `<div class="phead"><h2>Press ${r.press}</h2><span class="job" title="${esc(job.replace(/<[^>]+>/g, ''))}">${job}</span><span class="last">${last}</span></div>`;
-  if (!r.pallets) return `<section class="press" aria-label="Press ${r.press}">${head(`${r.vessel}L`)}<div class="idle">${L ? 'Sheet open, no pallets completed yet' : now < M.shiftStart(r.date, r.shift) ? 'This shift has not started' : 'No sheets for this shift'}</div></section>`;
+  const down = S.live && M.downNow(S.data.raw.downtimes, r.press), cls = down ? 'press down' : 'press';
+  const stop = down ? `<strong class="stop">PRESS DOWN <span data-down="${down.start}">${downFor(down.start)}</span>${down.test ? '<small>TEST</small>' : ''}</strong>` : '';
+  const head = last => `<div class="phead"><h2>Press ${r.press}</h2>${stop}<span class="job" title="${esc(job.replace(/<[^>]+>/g, ''))}">${job}</span><span class="last">${last}</span></div>`;
+  if (!r.pallets) return `<section class="${cls}" aria-label="Press ${r.press}${down ? ', down' : ''}">${head(`${r.vessel}L`)}<div class="idle">${L ? 'Sheet open, no pallets completed yet' : now < M.shiftStart(r.date, r.shift) ? 'This shift has not started' : 'No sheets for this shift'}</div></section>`;
   const none = '<span class="none">–</span>', partial = r.coverage < 1;
   const noTarget = r.coverage ? `Targets on ${pct0(r.coverage)} of pallets` : 'No target yet';
   const k = (h, v, d) => `<div><h3>${h}</h3><p class="v">${v}</p><p class="d" title="${esc(d)}">${esc(d)}</p></div>`;
@@ -207,7 +210,7 @@ function press(r, now, x4, scale) {
   const chart = `<div class="chart ${x4.view}" role="group" aria-label="${view.name} hour by hour"><div class="cap">${view.name}${cap}</div>${cols}` + row('Hour', 'h', hourName) + rows + labor + '</div>';
   const needs = [...r.needs].map(([c, set]) => `${c}: ${[...set].join(', ')}`);
   const note = needs.length ? `<p class="note" title="${esc(needs.join(' | '))}"><button data-go="products" data-q="${needs.length === 1 ? esc([...r.needs.keys()][0]) : ''}">Master data needed</button> ${esc(needs.join('; '))}</p>` : '';
-  return `<section class="press" aria-label="Press ${r.press}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
+  return `<section class="${cls}" aria-label="Press ${r.press}${down ? ', down' : ''}">${head(`Ran ${M.clock(r.start)} to ${M.clock(r.end)}${r.breakHours ? ', less breaks' : ''}`)}<div class="kpis">${kp}</div>${legend}${note}${chart}</section>`;
 }
 
 // ---------- master data ----------
@@ -339,6 +342,17 @@ setInterval(async () => {
   if (document.hidden || S.tab !== 'board' || !S.data || (!S.token && !S.admin)) return;
   if (Date.now() - S.loadedAt > 3 * 60e3 || S.problem) await show('board', true); else render();
 }, 30e3);
+// A press that stops or runs again shows within seconds: a light question every 10 seconds, and the list only when it was read again.
+setInterval(async () => {
+  if (document.hidden || S.tab !== 'board' || !S.live || !S.data || (!S.token && !S.admin)) return;
+  try {
+    const p = await (await fetch(C.PULSE_URL)).json(); if (p === S.pulse || typeof p !== 'number') return;
+    const { downtimes } = await call('downtimes'); S.pulse = p;
+    if (JSON.stringify(downtimes) === JSON.stringify(S.data.raw.downtimes)) return;
+    S.data.raw.downtimes = downtimes; if (S.tab === 'board') render();
+  } catch { /* the regular refresh reports connection problems */ }
+}, 10e3);
+setInterval(() => app.querySelectorAll('[data-down]').forEach(e => { e.textContent = downFor(+e.dataset.down); }), 1e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'board' && S.data) show('board', true); });
 
 S.token || S.admin ? show('board') : gate();

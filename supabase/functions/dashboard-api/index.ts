@@ -14,6 +14,8 @@ const order: Record<string, string> = { products: 'item_code', employees: 'name_
 const store = {
   state: async () => ok(await db.from('sync_state').select('*').eq('id', 1).single()) as any,
   patchState: async (p: object) => { ok(await db.from('sync_state').update(p).eq('id', 1).select('id')); },
+  // Only a newer reading replaces the list, so two signals at once cannot leave the older one.
+  saveDowntimes: async (rows: object[], at: string) => { ok(await db.from('sync_state').update({ downtimes: rows, downtimes_at: at }).eq('id', 1).lt('downtimes_at', at).select('id')); },
   claimSync: async () => ok(await db.rpc('claim_sync')) as boolean,
   versions: async () => new Map((await pages((a, b) => db.from('sheets').select('id,updated_at').order('id').range(a, b))).map(r => [r.id, r.updated_at])),
   saveSheets: async (rows: any[]) => { ok(await db.from('sheets').upsert(rows.map(s => ({ id: s.id, created_at: s.created_at, updated_at: s.updated_at, data: s, synced_at: new Date().toISOString() }))).select('id')); },

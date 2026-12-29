@@ -43,14 +43,14 @@ test('sync only reads, fetches only what changed, and drops voided sheets', asyn
   assert.equal((await w.call({ action: 'sync' }, { 'x-cron-key': 'bad' })).status, 403);
   assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); w.tick(15);
   w.source.calls.length = 0; w.source.sheets[0].updated_at = '2026-12-22T17:59:00Z'; w.source.sheets.push(mk(3));
-  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); assert.deepEqual(w.source.calls, ['list', 'get', 'get', 'plan_list'], 'reuses its sign-in');
+  assert.equal((await w.call({ action: 'sync' }, cron)).body.updated, 2); assert.deepEqual(w.source.calls, ['list', 'get', 'get', 'plan_list', 'plan_list'], 'reuses its sign-in');
   w.tick(15); w.source.sheets.splice(1, 1); await w.call({ action: 'sync' }, cron); assert.equal(w.store.sheetsMap.size, 2);
   assert.ok(w.source.calls.every(c => ['login', 'list', 'get', 'plan_list'].includes(c)));
   assert.ok(![...w.store.sheetsMap.values()].some(s => 'notes' in s)); assert.equal(w.store.t.employees.get('ann').name, 'Ann');
 });
 test('a long backlog is worked off over several runs', async () => {
   const w = world(Array.from({ length: 60 }, (_, i) => mk(i + 1))), cron = { 'x-cron-key': 'cron-secret' };
-  const left = []; for (let i = 0; i < 3; i++) { left.push((await w.call({ action: 'sync' }, cron)).body.pending); w.tick(15); } assert.deepEqual(left, [35, 10, 0]);
+  const left = []; for (let i = 0; i < 3; i++) { left.push((await w.call({ action: 'sync' }, cron)).body.pending); w.tick(15); } assert.deepEqual(left, [36, 12, 0]);
   w.source.calls.length = 0; w.source.sheets.forEach(s => { s.updated_at = '2026-12-22T17:59:00Z'; }); w.source.tokens.clear(); await w.call({ action: 'sync' }, cron); assert.ok(w.source.calls.length <= 30, 'stays inside the host limit');
 });
 test('signs in again when its session has ended', async () => {
@@ -89,4 +89,34 @@ test('a pallet handed off to another run counts once, for the operator who finis
   s.handoff = { rows: { p2: { given: true, to: null, from: null }, p3: { given: false, to: null, from: { id: 'z', run: 1 } } } };
   await w.call({ action: 'sync' }, cron); const got = w.store.sheetsMap.get(s.id);
   assert.deepEqual(got.incoming.map(i => i.pallet_id), ['P1', 'P3']); assert.equal(got.finished[1].pallet_id, 'F3'); assert.equal('handoff' in got, false);
+});
+
+const cron = { 'x-cron-key': 'cron-secret' };
+const stop = (press, o = {}) => ({ id: 'd' + press, press, reason: 'Jam', comment: 'private', by: 'Ann', started_at: '2026-12-22T17:50:00Z', ended_at: null, maintenance_at: null, ...o });
+const signalKey = async w => { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode((await w.store.state()).source_token)); return { 'x-signal-key': Buffer.from(b).toString('hex') }; };
+const downs = async w => (await w.call({ action: 'downtimes' }, await view(w))).body.downtimes;
+
+test('a press is down only while its stop has no end, and only press, start and test leave the app', async () => {
+  const w = world(); w.source.downtime = [stop(2), stop(3, { ended_at: '2026-12-22T17:55:00Z' })];
+  await w.call({ action: 'sync' }, cron); assert.deepEqual(await downs(w), [{ press: 2, started_at: '2026-12-22T17:50:00Z', test: true }]);
+  assert.deepEqual((await w.call({ action: 'data', ...range }, await view(w))).body.downtimes, await downs(w), 'the board gets the same list');
+});
+test('the app signals a stop and the end of it, without a full refresh', async () => {
+  const w = world(); await w.call({ action: 'sync' }, cron); w.source.calls.length = 0;
+  w.tick(1); w.source.downtime = [stop(4)]; assert.equal((await w.call({ action: 'downtime' }, await signalKey(w))).status, 200);
+  assert.deepEqual(w.source.calls, ['plan_list']); assert.equal((await downs(w))[0].press, 4);
+  w.tick(1); w.source.downtime = [stop(4, { ended_at: '2026-12-22T18:02:00Z' })]; await w.call({ action: 'downtime' }, await signalKey(w)); assert.deepEqual(await downs(w), []);
+});
+test('a signal with a wrong or missing key reads nothing', async () => {
+  const w = world(); assert.equal((await w.call({ action: 'downtime' }, { 'x-signal-key': 'x' })).status, 403, 'before the first sign-in');
+  await w.call({ action: 'sync' }, cron); w.source.calls.length = 0;
+  for (const h of [{}, { 'x-signal-key': 'x' }, { 'x-signal-key': '' }]) assert.equal((await w.call({ action: 'downtime' }, h)).status, 403);
+  assert.deepEqual(w.source.calls, []); assert.equal((await w.call({ action: 'downtimes' })).status, 401, 'the list needs the passcode');
+});
+test('a missed signal is caught by the next refresh', async () => {
+  const w = world(); w.source.downtime = [stop(1)]; await w.call({ action: 'sync' }, cron); w.tick(5); w.source.downtime = []; await w.call({ action: 'sync' }, cron); assert.deepEqual(await downs(w), []);
+});
+test('an app that refuses downtime does not stop the refresh', async () => {
+  const w = world(); w.source.downtime = null; const r = await w.call({ action: 'sync' }, cron); assert.equal(r.body.ok, true); assert.equal(r.body.updated, 2);
+  assert.match((await w.store.state()).last_error, /downtime/); assert.deepEqual(await downs(w), []);
 });

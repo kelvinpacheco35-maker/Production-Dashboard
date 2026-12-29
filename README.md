@@ -16,6 +16,7 @@ This repository is public so the site can be hosted. Never commit passwords, cus
 - **Efficiency**: target press hours ÷ hours run, where target press hours = pounds ÷ (lbs per cycle × cycles per hour), summed over products.
 - **Lbs/labor hr %**: target labor hours ÷ actual labor hours. A blank headcount uses the product's labor target and is marked as estimated.
 - **Bars** show efficiency by hour, colored by run, on one scale for all four presses with a 100% line. Striped blocks are pallets whose product has no targets yet: they are drawn at a fixed height and are not a score.
+- **Press down**: in Live, a press turns red with a running timer from the moment an operator records a downtime in the reconciliation app until it is marked back running or removed. Only the press, the start time and whether it comes from a test account are read. The app signals each change and open screens pick it up within about 10 seconds; the regular refresh catches a missed signal. Downtime does not change any of the numbers.
 - **Chart switch**: Efficiency, Pounds (lbs per hour) or Cycles (per hour, estimated). In all three, a bar over its target line is that hour's efficiency. The line steps when the product changes; an hour with two products uses the target of that mix. The choice is kept on each device.
 - **Runs**: one product on one PO, even over several sheets. A PO with more than three products counts as one run.
 - **Missing targets**: a press gets no percentages until at least 75% of its pallets have targets, and an hour gets none until all of its pallets do.
@@ -24,7 +25,7 @@ This repository is public so the site can be hosted. Never commit passwords, cus
 
 ## Setting it up
 1. In the reconciliation app, Manage Users: add an Arlington operator for the dashboard to read with.
-2. Create a Supabase project, run `supabase/migrations/001_tables.sql`, then `003_units.sql`, `004_breaks.sql` and `005_people.sql`, fill in `source_url`, `source_key` and `source_username` in the `sync_state` table, and deploy `supabase/functions/dashboard-api` with JWT verification off (the function checks its own passcodes).
+2. Create a Supabase project, run `supabase/migrations/001_tables.sql`, then `003_units.sql`, `004_breaks.sql`, `005_people.sql` and `007_downtime.sql`, fill in `source_url`, `source_key` and `source_username` in the `sync_state` table, and deploy `supabase/functions/dashboard-api` with JWT verification off (the function checks its own passcodes).
 3. Add the function secrets `RECON_PIN`, `VIEW_PASSCODE` (6 or more characters) and `ADMIN_PASSWORD` (10 or more).
 4. Put the project ref in `docs/config.js` and `supabase/migrations/002_schedule.sql`, then run the second migration.
 5. In GitHub, Settings, Pages: deploy from branch `main`, folder `/docs`.

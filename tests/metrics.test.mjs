@@ -181,3 +181,9 @@ test('charts: pallets without a target or a weight are drawn as open, never as a
   for (const v of ['eff', 'lbs', 'cyc']) { const h = M.hourBars(r, v).hours[1]; assert.deepEqual(h.parts.map(p => p.open), [false, true]); assert.equal(h.b.efficiency, null); assert.ok(h.parts[1].size > 0); }
   const none = M.hourBars(run([]), 'lbs'); assert.equal(none.hours.length, 9); assert.ok(none.top >= 1 && none.hours.every(h => h.line === null));
 });
+
+test('press down: the stop of that press, with a running timer', () => {
+  const list = [{ press: 2, started_at: '2026-12-29T20:10:00Z', test: true }], now = Date.parse('2026-12-29T20:22:05Z');
+  assert.deepEqual(M.downNow(list, 2), { start: Date.parse('2026-12-29T20:10:00Z'), test: true }); assert.equal(M.downNow(list, 1), null); assert.equal(M.downNow(undefined, 1), null);
+  assert.equal(M.timer(now - M.downNow(list, 2).start), '0:12:05'); assert.equal(M.timer(3 * 3600e3 + 61e3), '3:01:01'); assert.equal(M.timer(27 * 3600e3), '27:00:00'); assert.equal(M.timer(-4000), '0:00:00', 'a tablet clock that is behind');
+});

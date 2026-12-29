@@ -53,6 +53,14 @@ nav button[aria-current=page]{color:var(--ink);border-color:var(--blue)}
 .phead .job{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--soft)}
 .phead .job b{color:var(--ink);font-weight:600}
 .phead .last{white-space:nowrap;color:var(--soft);font-size:14px}
+.press.down{background:#fbdcdc;box-shadow:inset 0 0 0 6px #c4161c}
+.down .phead{background:#c4161c;color:#fff;align-items:center;margin:-12px -20px 0;padding:8px 20px}
+.down .phead .job,.down .phead .job b{color:#fff}
+.down .phead .last{display:none}
+.stop{font-size:clamp(24px,2vw,38px);line-height:1.1;letter-spacing:-.01em;white-space:nowrap}
+.stop small{font-size:13px;letter-spacing:.04em;background:#fff;color:#c4161c;border-radius:4px;padding:2px 7px;margin-left:10px;vertical-align:middle}
+.down .val,.down .cap{background:#fbdcdc!important}
+.down .r.l{background:#fbdcdc!important}
 .kpis{display:grid;grid-template-columns:repeat(5,1fr);margin:8px 0 4px}
 .kpis>div{padding-left:14px;border-left:1px solid var(--line);min-width:0}
 .kpis>div:first-child{padding-left:0;border:0}
@@ -123,6 +131,7 @@ dialog input{width:100%;margin:4px 0 14px}
 
 @media(max-width:1320px){
  .press{padding:12px 14px 10px}
+ .down .phead{margin:-12px -14px 0;padding:8px 14px}
  .kpis>div{padding-left:8px}
  .kpis h3{font-size:12px}
  .kpis .v{font-size:1.75vw;gap:4px}
@@ -145,6 +154,7 @@ dialog input{width:100%;margin:4px 0 14px}
  nav button{white-space:nowrap}
  .press{height:auto}
  .phead{flex-wrap:wrap}
+ .stop{flex-basis:100%;order:2}
  .phead .job{flex-basis:100%;order:3;white-space:normal}
  .kpis{grid-template-columns:repeat(2,1fr);gap:8px 0}
  .kpis .v{font-size:26px}

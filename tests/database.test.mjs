@@ -23,3 +23,10 @@ test('the timer reads often while sheets are saved and rarely when it is quiet',
   await db.query("insert into public.sheets(id, created_at, updated_at, data) values (gen_random_uuid(), now(), now() - interval '10 minutes', '{}')"); assert.equal(await due(), true, 'forms are being saved');
   await db.query("update public.sheets set updated_at = now() - interval '50 minutes'"); assert.equal(await due(), false);
 });
+
+test('visitors can see when the downtime list was last read, and nothing else', async () => {
+  const db = new PGlite(); await db.exec('create role anon; create role authenticated; create role service_role bypassrls; grant usage on schema public to anon, authenticated, service_role;');
+  for (const f of ['001_tables', '007_downtime']) await db.exec(fs.readFileSync(new URL(`../supabase/migrations/${f}.sql`, import.meta.url), 'utf8'));
+  await db.query("update public.sync_state set downtimes = '[{\"press\":2}]', downtimes_at = '2026-12-29T20:00:00Z' where id = 1");
+  await db.exec('set role anon'); assert.equal(+(await db.query('select public.pulse() x')).rows[0].x, Date.parse('2026-12-29T20:00:00Z')); await assert.rejects(db.query('select downtimes from public.sync_state'), /permission denied/);
+});

@@ -1,8 +1,8 @@
 // The dashboard's whole server. index.ts connects it to Supabase; the tests connect it to stand-ins.
-// It can only call four reading actions on the reconciliation app: login, list, get and plan_list (the breaks and assigned shifts).
+// It can only call four reading actions on the reconciliation app: login, list, get and plan_list (the breaks, the assigned shifts and what is down).
 const SOURCE_ACTIONS = new Set(['login', 'list', 'get', 'plan_list']);
-// Supabase allows a function 30 calls to other functions per run: two sign-ins, two lists, the breaks and 25 sheets fit.
-const KEEP_DAYS = 60, MAX_PER_RUN = 25, STALE_MINUTES = 16;
+// Supabase allows a function 30 calls to other functions per run: two sign-ins, two lists, the breaks, the downtime and 24 sheets fit.
+const KEEP_DAYS = 60, MAX_PER_RUN = 24, STALE_MINUTES = 16;
 const enc = new TextEncoder();
 const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
@@ -75,6 +75,21 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
     incoming: (s.incoming || []).filter(i => !s.handoff?.rows?.[i.id]?.given).map(i => ({ item_code: i.item_code, pallet_id: i.pallet_id, lot_number: i.lot_number, cases_received: i.cases_received })),
     finished: (s.finished || []).map(f => ({ pallet_id: f.pallet_id, full_cases: f.full_cases, completion_time: f.completion_time })),
   });
+  // Which presses are down now: a stop with no end. No reasons or names leave the app with it.
+  async function readDowntime(token) {
+    const got = await source('plan_list', { facility: 'Arlington', downtime: true }, token);
+    if (!Array.isArray(got.rows)) throw new Error('unexpected answer');
+    await store.saveDowntimes(got.rows.filter(d => !d.ended_at).map(d => ({ press: d.press, started_at: d.started_at, test: !!got.test })), got.now);
+  }
+  // The reconciliation app calls this the moment a press stops or runs again. The signal carries no data, only the
+  // fingerprint of the dashboard's current session there, so nobody else can set off a reading.
+  async function signalled(key) {
+    const s = await store.state();
+    if (!key || !s.source_token || (await sha(s.source_token)) !== key) throw new Stop(403, 'Not allowed.');
+    Object.assign(place, { url: s.source_url || place.url, key: s.source_key || place.key });
+    await readDowntime(s.source_token);
+    return { ok: true };
+  }
   async function sync() {
     if (!(await store.claimSync())) return { skipped: true };
     try {
@@ -110,6 +125,8 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
         if (Array.isArray(got.people)) people = got.people.map(p => ({ name: p.name, shift: p.shift, names: p.names }));
         if (Array.isArray(got.breaks)) breaks = got.breaks.map(b => ({ press: b.press, shift: b.shift, shift_date: b.shift_date, kind: b.kind, minutes: b.minutes, started_at: b.started_at }));
       } catch (e) { failed ||= `breaks: ${e.message}`; }
+      // Normally signalled at once; this catches a signal that was missed.
+      try { await readDowntime(token); } catch (e) { failed ||= `downtime: ${e.message}`; }
       const pending = changed.length - done.length;
       await store.patchState({ ...(breaks ? { breaks } : {}), ...(people ? { people } : {}), last_ok: new Date(now()).toISOString(), last_error: failed ? `Some data could not be read and will be tried again (${failed}).`.slice(0, 300) : null, pending, running_until: new Date(0).toISOString() });
       return { ok: true, updated: done.length, pending };
@@ -170,10 +187,12 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       if ((await sha(req.cronKey)) !== (await sha(s.cron_key))) throw new Stop(403, 'Not allowed.');
       return sync();
     }
+    if (action === 'downtime') return signalled(req.signalKey);
     if (action === 'unlock') return signIn('view', body.passcode, req.client);
     if (action === 'admin') return signIn('admin', body.password, req.client);
     const role = await roleOf(req.token);
     if (!role) throw new Stop(401, 'Enter the passcode to continue.');
+    if (action === 'downtimes') return { now: new Date(now()).toISOString(), downtimes: (await store.state()).downtimes || [] };
     if (action === 'data') {
       const from = new Date(body.from), to = new Date(body.to);
       if (!(from < to) || to - from > 62 * 86400e3) throw new Stop(400, 'Choose a shorter date range.');
@@ -181,7 +200,7 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       // Backup for the timer: if it is late, the first visitor brings the data up to date.
       if (!s.last_try || now() - Date.parse(s.last_try) > STALE_MINUTES * 60e3) { try { await sync(); } catch { /* shown through status */ } s = await store.state(); }
       const [sheets, products, employees, overrides] = await Promise.all([store.sheets(from.toISOString(), to.toISOString()), store.all('products'), store.all('employees'), store.all('sheet_overrides')]);
-      return { role, now: new Date(now()).toISOString(), status: status(s), sheets, products, employees, overrides, breaks: s.breaks || [], people: s.people || [] };
+      return { role, now: new Date(now()).toISOString(), status: status(s), sheets, products, employees, overrides, breaks: s.breaks || [], people: s.people || [], downtimes: s.downtimes || [] };
     }
     if (role !== 'admin') throw new Stop(403, 'Sign in as admin to make changes.');
     if (action === 'save' && Object.hasOwn(saves, body.kind)) return { row: await saves[body.kind](body.row || {}) };
@@ -203,7 +222,7 @@ export function createHandler({ store, env, fetch, now = () => Date.now() }) {
       let body; try { body = JSON.parse(raw); } catch { throw new Stop(400, 'Unreadable request.'); }
       if (!body || typeof body !== 'object') throw new Stop(400, 'Unreadable request.');
       const h = request.headers;
-      return reply(await route(body, { token: h.get('x-dashboard-token'), cronKey: h.get('x-cron-key'), client: h.get('cf-connecting-ip') || h.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown' }));
+      return reply(await route(body, { token: h.get('x-dashboard-token'), cronKey: h.get('x-cron-key'), signalKey: h.get('x-signal-key'), client: h.get('cf-connecting-ip') || h.get('x-forwarded-for')?.split(',')[0].trim() || 'unknown' }));
     } catch (e) {
       if (e instanceof Stop) return reply({ error: e.message }, e.status);
       console.error(e); return reply({ error: 'Something went wrong. Please try again.' }, 500);

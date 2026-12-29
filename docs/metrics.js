@@ -324,6 +324,15 @@ export function makeBuckets(A, B) {
   return list;
 }
 
+// The stop a press is in right now, or null. It has no end yet, so it counts from its start until the app says it is over.
+export function downNow(list, press) {
+  const d = (list || []).find(x => +x.press === press);
+  return d ? { start: Date.parse(d.started_at), test: !!d.test } : null;
+}
+export function timer(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000)), two = x => String(x).padStart(2, '0');
+  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
 // Shift on now. In the 30-minute overlaps the finishing shift stays up until it ends.
 export function currentShift(nowWall) {
   const m = ((nowWall % DAY) + DAY) % DAY, day = wallToDate(nowWall);
